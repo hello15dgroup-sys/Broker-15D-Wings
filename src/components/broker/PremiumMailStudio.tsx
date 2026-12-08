@@ -210,6 +210,7 @@ export const PremiumMailStudio: React.FC<PremiumMailStudioProps> = ({
         recipientEmail,
         subject,
         message: customMessage,
+        htmlMessage: generatedHtml,
         copyMethod: 'bcc'
       });
 
