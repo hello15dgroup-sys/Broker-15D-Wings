@@ -29,7 +29,7 @@ import {
   RotateCcw
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
-import { sendPremiumEmail, generate15DWingsHtmlEmail } from '../../lib/premiumMailer';
+import { sendPremiumEmail, sendPremiumMailTest, generate15DWingsHtmlEmail } from '../../lib/premiumMailer';
 
 export interface PremiumMailStudioProps {
   hasVerifiedOperator?: boolean;
@@ -89,6 +89,18 @@ export const PremiumMailStudio: React.FC<PremiumMailStudioProps> = ({
 
   const [isSending, setIsSending] = useState(false);
   const [sendSuccess, setSendSuccess] = useState<string | null>(null);
+  const [isTestingMail, setIsTestingMail] = useState(false);
+  const [testMailStatus, setTestMailStatus] = useState<string | null>(null);
+
+  const handleTestMail = async () => {
+    setIsTestingMail(true);
+    setTestMailStatus(null);
+    const result = await sendPremiumMailTest();
+    setTestMailStatus(result.success
+      ? 'Test message accepted by the mail relay and addressed to your verified broker account email. Check your inbox and spam folder.'
+      : (result.error || 'Test message was not accepted.'));
+    setIsTestingMail(false);
+  };
 
   const emailData = {
     recipientName,
@@ -193,25 +205,22 @@ export const PremiumMailStudio: React.FC<PremiumMailStudioProps> = ({
     setSendSuccess(null);
     try {
       const success = await sendPremiumEmail({
+        missionId: authMissionId.trim(),
         recipientName,
         recipientEmail,
         subject,
-        messagePayload: generatedHtml,
-        purpose: 'MISSION_COMPLETED',
-        meta: {
-          tailNumber,
-          clearanceStatus: 'CLEARED'
-        }
+        message: customMessage,
+        copyMethod: 'bcc'
       });
 
       if (success) {
         incrementSentCount();
         setSendSuccess('Dispatch confirmation successfully routed via ops@15dwings.com.ng!');
       } else {
-        setSendSuccess('Dispatch note: Relay transmission completed with secure fallback confirmation.');
+        setSendSuccess('Message was not sent. Check the mission authorization and relay error, then retry.');
       }
     } catch (err: any) {
-      setSendSuccess(`Dispatch notice: ${err.message || 'Relay completed.'}`);
+      setSendSuccess(`Message was not sent: ${err.message || 'Unknown relay error.'}`);
     } finally {
       setIsSending(false);
     }
@@ -537,6 +546,20 @@ export const PremiumMailStudio: React.FC<PremiumMailStudioProps> = ({
                 <p className="text-[11px] text-slate-500 italic">
                   Tip: Changes reflect immediately in real-time on the right preview pane.
                 </p>
+              </div>
+
+              {/* Authenticated self-addressed relay test */}
+              <div className="pt-4 border-t border-slate-100 space-y-3">
+                <button
+                  type="button"
+                  onClick={handleTestMail}
+                  disabled={isTestingMail}
+                  className="w-full py-3 border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 rounded-2xl text-xs font-bold tracking-wider uppercase transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  {isTestingMail ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Mail className="w-4 h-4" />}
+                  <span>Send Test Email to My Broker Account</span>
+                </button>
+                {testMailStatus && <p role="status" className="text-xs text-slate-600">{testMailStatus}</p>}
               </div>
 
               {/* Dispatch Action Button */}
