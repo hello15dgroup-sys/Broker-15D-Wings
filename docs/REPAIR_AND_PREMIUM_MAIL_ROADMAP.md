@@ -62,11 +62,18 @@
 - Existing legacy profiles with placeholder names should be marked `profile_completion_required`; do not overwrite legal identity without user confirmation and audit.
 - Organization/company name is a separate optional/required field according to broker onboarding policy; it is never substituted for a person's legal name.
 
-## Premium Mail Studio — provider-neutral, domain-aware mail
+## Premium Mail Studio — Google Apps Script primary, domain-aware mail
 
-### Desired sender choices
-1. **15D-managed sender:** `<approved-local-part>@15dwings.com.ng`, provisioned only after internal approval and sender verification.
-2. **Customer-owned domain:** e.g. `operations@customer-domain.example`, available only after domain ownership and DNS authentication checks pass.
+### Confirmed provider and sender policy
+- Primary delivery provider: the existing Google Apps Script (GAS) Web App, executed by a regular personal Google account.
+- Initial active From identity: `ops@15dwings.com.ng` only. It must be confirmed as an alias returned by `GmailApp.getAliases()` in the executing account.
+- No additional 15D-managed aliases are active until explicitly configured and tested in that Google account.
+- Customer-owned sender domains may be registered, but remain `PENDING` / `DNS_PENDING`; they cannot send until domain ownership, SPF/DKIM alignment, and a Google-authorized send-as identity are independently verified and approved.
+- Never accept a client-supplied From address as authority. GAS resolves allowed aliases from server-side configuration and its own alias list.
+
+### Sender choices
+1. **15D-managed sender:** initially `ops@15dwings.com.ng` only.
+2. **Customer-owned domain:** e.g. `operations@customer-domain.example`, registration available as pending verification only.
 
 ### Domain verification lifecycle
 - `PENDING` → `DNS_PENDING` → `VERIFIED` → `ACTIVE`; failure/withdrawal states include `FAILED`, `SUSPENDED`, and `REVOKED`.
@@ -85,8 +92,10 @@
 ### Architecture
 - Replace the browser-side GAS URL/localStorage webhook with a server-side mail dispatch API.
 - Keep provider credentials in Worker secrets, never in frontend code or localStorage.
-- Implement a provider adapter interface (e.g. Resend, Postmark, Amazon SES, or another selected provider) so provider choice is configuration, not hardcoded business logic.
-- Resolve sender identity from the authenticated tenant's verified sender configuration on the server.
+- Implement a GAS delivery adapter as the primary provider. Keep the application-level mail interface provider-isolated so a future provider can be added without rewriting the composer.
+- Worker calls the GAS Web App server-to-server using a signed request/shared secret held only in Worker secrets. GAS validates the signature, request timestamp/nonce, schema, and idempotency key.
+- GAS must verify the requested From address against its configured allowlist and `GmailApp.getAliases()`; the initial allowlist contains only `ops@15dwings.com.ng`.
+- Resolve sender identity from the authenticated tenant's sender configuration on the server; never trust a browser-supplied From address.
 - Use a template registry with explicit variables, escaped HTML values, configurable brand identity, logo, colors, footer, reply-to, support contacts, and portal base URL.
 - Keep event payloads typed and template-driven; do not invent mission codes, aircraft, routes, payment status, or operator details when values are absent.
 - Require idempotency keys for transactional sends and persist provider message ID, status, errors, timestamps, and delivery webhooks.
@@ -94,7 +103,7 @@
 
 ### Remove hardcoding from current mail implementation
 - Remove the fixed Google Apps Script URL and localStorage override.
-- Remove default recipient lists and the hardcoded `ops@15dwings.com.ng` sender claim.
+- Remove default recipient lists and hardcoded sender claims from browser code. The platform-level active sender `ops@15dwings.com.ng` is configured server-side, not supplied by the browser.
 - Remove sample mission code, route, date, aircraft, tail, operator, AOC, amount, escrow institution, and generic "settled/dispatch cleared" assertions.
 - Remove the hardcoded Cloudinary hero image and development preview URL; use tenant-configured, optional assets and the configured portal origin.
 - Move 15D brand defaults into centrally managed platform configuration, while tenant branding remains isolated and permission-controlled.
