@@ -60,31 +60,31 @@ export const PremiumMailStudio: React.FC<PremiumMailStudioProps> = ({
   };
 
   // Active Flight Mission Lookup / Authentication State
-  const [authMissionId, setAuthMissionId] = useState('15D-782');
-  const [authClientEmail, setAuthClientEmail] = useState('mrpreciousubadike@gmail.com');
+  const [authMissionId, setAuthMissionId] = useState('');
+  const [authClientEmail, setAuthClientEmail] = useState('');
   const [isAuthenticating, setIsAuthenticating] = useState(false);
   const [authStatus, setAuthStatus] = useState<{ success: boolean; message: string } | null>(null);
 
   // Interactive Form State for Real-Time Email Customization
-  const [recipientName, setRecipientName] = useState('Mr. Precious Ubadike');
-  const [recipientEmail, setRecipientEmail] = useState('mrpreciousubadike@gmail.com');
-  const [subject, setSubject] = useState('15D Wings Charter Dispatch Clearance [15D-782]');
-  const [missionCode, setMissionCode] = useState('15D-782');
-  const [origin, setOrigin] = useState('Lagos Murtala Muhammed (DNMM / LOS)');
-  const [destination, setDestination] = useState('London Luton Airport (EGGW / LTN)');
-  const [departureDate, setDepartureDate] = useState('October 18, 2026');
-  const [departureTime, setDepartureTime] = useState('14:00 Local (13:00 UTC)');
-  const [aircraftModel, setAircraftModel] = useState('Bombardier Challenger 650 (5N-B15D)');
-  const [tailNumber, setTailNumber] = useState('5N-B15D');
-  const [paxCount, setPaxCount] = useState('6 VIPs');
-  const [operatorName, setOperatorName] = useState('Max Air Executive Charter');
-  const [aocNumber, setAocNumber] = useState('AOC/NG/044');
-  const [totalAmount, setTotalAmount] = useState('$65,000 USD');
-  const [portalUrl, setPortalUrl] = useState(() => (typeof window !== 'undefined' ? window.location.origin : '') + '/verify/15D-782');
+  const [recipientName, setRecipientName] = useState('');
+  const [recipientEmail, setRecipientEmail] = useState('');
+  const [subject, setSubject] = useState('');
+  const [missionCode, setMissionCode] = useState('');
+  const [origin, setOrigin] = useState('');
+  const [destination, setDestination] = useState('');
+  const [departureDate, setDepartureDate] = useState('');
+  const [departureTime, setDepartureTime] = useState('');
+  const [aircraftModel, setAircraftModel] = useState('');
+  const [tailNumber, setTailNumber] = useState('');
+  const [paxCount, setPaxCount] = useState('');
+  const [operatorName, setOperatorName] = useState('');
+  const [aocNumber, setAocNumber] = useState('');
+  const [totalAmount, setTotalAmount] = useState('');
+  const [portalUrl, setPortalUrl] = useState(() => (typeof window !== 'undefined' ? window.location.origin : ''));
 
   // Rich text customized body message (the default acts as a professional guide)
   const [customMessage, setCustomMessage] = useState(
-    "Your private aviation itinerary has been validated against our licensed carrier network. Flight crews, landing slots, and ground handling services are locked for execution."
+    ''
   );
 
   const [isSending, setIsSending] = useState(false);
@@ -155,15 +155,15 @@ export const PremiumMailStudio: React.FC<PremiumMailStudioProps> = ({
         }
         const firstLeg = legsArray.length > 0 ? legsArray[0] : null;
 
-        const depAirport = m.departure_airport || (firstLeg && (firstLeg.origin || firstLeg.from)) || 'Lagos Murtala Muhammed (DNMM / LOS)';
-        const destAirport = m.destination_airport || (firstLeg && (firstLeg.destination || firstLeg.to)) || 'London Luton Airport (EGGW / LTN)';
-        const flightDate = (firstLeg && firstLeg.date) || (m.created_at ? new Date(m.created_at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : 'October 18, 2026');
-        const flightTime = (firstLeg && (firstLeg.departure_time || firstLeg.time)) || '14:00 Local (13:00 UTC)';
-        const aircraft = m.operator_aircraft || m.aircraft_class || 'Bombardier Challenger 650 (5N-B15D)';
-        const paxNumber = m.pax || (m.adults ? m.adults + (m.children || 0) : 6);
-        const escrowAmt = m.escrow_deposit || m.midpoint_estimate || m.estimated_upper || m.operator_quote || 65000;
+        const depAirport = m.departure_airport || (firstLeg && (firstLeg.origin || firstLeg.from)) || '';
+        const destAirport = m.destination_airport || (firstLeg && (firstLeg.destination || firstLeg.to)) || '';
+        const flightDate = (firstLeg && firstLeg.date) || (m.created_at ? new Date(m.created_at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '');
+        const flightTime = (firstLeg && (firstLeg.departure_time || firstLeg.time)) || '';
+        const aircraft = m.operator_aircraft || m.aircraft_class || '';
+        const paxNumber = m.pax || (m.adults ? m.adults + (m.children || 0) : '');
+        const escrowAmt = m.escrow_deposit || m.midpoint_estimate || m.estimated_upper || m.operator_quote || '';
 
-        setRecipientName(m.client_name || 'Valued Client');
+        setRecipientName(m.client_name || '');
         setRecipientEmail(m.client_email || cleanEmail);
         setMissionCode(m.id || cleanId);
         setSubject(`15D Wings Charter Dispatch Clearance [${m.id || cleanId}]`);
@@ -172,22 +172,22 @@ export const PremiumMailStudio: React.FC<PremiumMailStudioProps> = ({
         setDepartureDate(flightDate);
         setDepartureTime(flightTime);
         setAircraftModel(aircraft);
-        setTailNumber(m.tail_number || '5N-B15D');
+        setTailNumber(m.tail_number || '');
         setPaxCount(`${paxNumber} VIPs`);
-        setOperatorName(m.operator_name || 'Max Air Executive Charter');
-        setAocNumber(m.aoc_number || 'AOC/NG/044');
+        setOperatorName(m.operator_name || '');
+        setAocNumber(m.aoc_number || '');
         setTotalAmount(typeof escrowAmt === 'number' ? `$${escrowAmt.toLocaleString()} USD` : escrowAmt);
         const baseOrigin = typeof window !== 'undefined' ? window.location.origin : '';
         setPortalUrl(`${baseOrigin}/verify/${m.id || cleanId}`);
 
         setAuthStatus({
           success: true,
-          message: `Mission [${m.id || cleanId}] synchronized with live operational database.`
+          message: `Mission record found. Final send authorization is independently checked by the secure mail service.`
         });
       } else {
         setAuthStatus({
           success: false,
-          message: `No active mission found matching ID "${cleanId}" and email "${cleanEmail}". Using default template.`
+          message: `No mission record found for the supplied reference and client email. No sample mission data has been loaded.`
         });
       }
     } catch (err: any) {
@@ -366,19 +366,19 @@ export const PremiumMailStudio: React.FC<PremiumMailStudioProps> = ({
                 onClick={() => {
                   setRecipientName('15D Group Executive Director');
                   setRecipientEmail('hello.15dgroup@gmail.com');
-                  setSubject('15D Wings Charter Dispatch Clearance [15D-782]');
-                  setMissionCode('15D-782');
+                  setSubject('');
+                  setMissionCode('');
                   setOrigin('Lagos Murtala Muhammed (DNMM / LOS)');
                   setDestination('London Luton Airport (EGGW / LTN)');
-                  setDepartureDate('October 18, 2026');
+                  setDepartureDate('');
                   setDepartureTime('14:00 Local (13:00 UTC)');
-                  setAircraftModel('Bombardier Challenger 650 (5N-B15D)');
+                  setAircraftModel('');
                   setTailNumber('5N-B15D');
                   setPaxCount('6 VIPs');
-                  setOperatorName('Max Air Executive Charter');
-                  setAocNumber('AOC/NG/044');
-                  setTotalAmount('$65,000 USD');
-                  setCustomMessage("Your private aviation itinerary has been validated against our licensed carrier network. Flight crews, landing slots, and ground handling services are locked for execution.");
+                  setOperatorName('');
+                  setAocNumber('');
+                  setTotalAmount('');
+                  setCustomMessage('');
                 }}
                 className="text-[11px] font-medium text-slate-500 hover:text-purple-700 flex items-center gap-1 cursor-pointer transition-colors"
               >
@@ -520,7 +520,7 @@ export const PremiumMailStudio: React.FC<PremiumMailStudioProps> = ({
                   <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
                     <button
                       type="button"
-                      onClick={() => setCustomMessage(prev => prev + " All flight schedules have been validated against our licensed carrier network.")}
+                      onClick={() => setCustomMessage(prev => prev + " Please contact us if you require further information.")}
                       className="px-2 py-1 text-[10px] font-medium text-slate-700 hover:bg-white rounded-lg transition-all cursor-pointer"
                       title="Insert Verification Clause"
                     >
@@ -528,7 +528,7 @@ export const PremiumMailStudio: React.FC<PremiumMailStudioProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setCustomMessage(prev => prev + " VIP ground handling and VIP lounge access confirmed.")}
+                      onClick={() => setCustomMessage(prev => prev + " We remain available to assist with your arrangements.")}
                       className="px-2 py-1 text-[10px] font-medium text-slate-700 hover:bg-white rounded-lg transition-all cursor-pointer"
                       title="Insert VIP Clause"
                     >
