@@ -139,3 +139,42 @@ export async function sendPremiumEmail(payload: PremiumMailPayload): Promise<boo
 }
 
 export const sendGasEmail = sendPremiumEmail;
+
+
+/**
+ * Sends a relay test to the currently authenticated broker's own confirmed
+ * account email. The Worker derives the recipient from Supabase Auth.
+ */
+export async function sendPremiumMailTest(): Promise<{ success: boolean; error?: string }> {
+  try {
+    const { data, error } = await supabase.auth.getSession();
+    if (error || !data.session?.access_token) {
+      return { success: false, error: 'An authenticated session is required.' };
+    }
+    const minute = Math.floor(Date.now() / 60000);
+    const seed = `${data.session.user.id}:mail-test:${minute}`;
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(seed));
+    const requestId = 't_' + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+    const response = await fetch('/api/comms/test', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${data.session.access_token}`,
+        'Idempotency-Key': requestId
+      },
+      body: JSON.stringify({})
+    });
+    const result = await response.json().catch(() => ({})) as {
+      success?: boolean; error?: string; status?: string
+    };
+    if (!response.ok || result.success !== true || result.status !== 'accepted') {
+      return { success: false, error: result.error || 'The mail relay did not accept the test message.' };
+    }
+    return { success: true };
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Mail relay test failed.'
+    };
+  }
+}
