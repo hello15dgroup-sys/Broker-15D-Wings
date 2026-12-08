@@ -258,3 +258,81 @@ export async function handleCommsAPI(request: Request, env: Env): Promise<Respon
     return json(status, { success: false, error: reason }, origin, env);
   }
 }
+
+
+/**
+ * Sends a signed relay smoke-test only to the authenticated broker's own
+ * confirmed Supabase account email. It never accepts a client-supplied recipient.
+ */
+export async function handleCommsTestAPI(request: Request, env: Env): Promise<Response> {
+  const origin = request.headers.get('Origin');
+  if (!origin || !isAllowedOrigin(origin, env)) return json(403, { error: 'ORIGIN_NOT_ALLOWED' });
+  if (request.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Methods': 'POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Authorization, Content-Type, Idempotency-Key',
+      'Access-Control-Max-Age': '600',
+      'Vary': 'Origin'
+    }});
+  }
+
+  try {
+    const user = await authenticate(request, env);
+    const broker = await getBroker(env, user);
+    const requestId = String(request.headers.get('Idempotency-Key') || '').trim();
+    if (!/^[A-Za-z0-9_-]{12,120}$/.test(requestId)) {
+      return json(400, { error: 'VALID_IDEMPOTENCY_KEY_REQUIRED' }, origin, env);
+    }
+    const recipient = user.email!;
+    const subject = '15D Wings | Mail Relay Test';
+    const sentAt = new Date().toISOString();
+    const html = `<!doctype html><html><body style="margin:0;padding:32px;background:#f5f6f8;font-family:Arial,sans-serif;color:#111827"><main style="max-width:600px;margin:auto;background:#fff;border:1px solid #e5e7eb;padding:28px"><div style="font-weight:700;letter-spacing:2px">15D WINGS</div><p style="font-size:12px;color:#64748b">MAIL RELAY VERIFICATION</p><h2 style="font-size:20px">Your mail test was accepted</h2><p>This message confirms that the authenticated broker portal successfully submitted a test message through the 15D Wings mail relay.</p><p style="font-size:12px;color:#64748b">Submitted: ${escapeHtml(sentAt)}</p><p style="font-size:12px;color:#64748b">Sender: ${escapeHtml(SENDER)}</p><p style="font-size:12px;color:#64748b;border-top:1px solid #e5e7eb;padding-top:16px">15D Wings | Architects of Certainty</p></main></body></html>`;
+    const mail = {
+      request_id: requestId,
+      to: [recipient],
+      cc: [],
+      bcc: [],
+      subject,
+      html_body: html,
+      text_body: '15D Wings mail relay test. The authenticated broker portal submitted this test message.',
+      from_address: SENDER
+    };
+    const payloadHash = await sha256Hex(JSON.stringify({ user_id: user.id, mail }));
+    const record = {
+      request_id: requestId, user_id: user.id, broker_id: broker.id, mission_id: null,
+      mail_type: 'test', recipient_email: recipient, payload_hash: payloadHash,
+      status: 'processing', provider_response: null,
+      created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+    };
+
+    try {
+      await writeOutbox(env, record);
+    } catch (error) {
+      if (!(error instanceof Error) || error.message !== 'IDEMPOTENCY_CONFLICT') throw error;
+      const existing = await existingOutbox(env, requestId);
+      if (!existing || existing.user_id !== user.id || existing.payload_hash !== payloadHash) {
+        return json(409, { error: 'IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_REQUEST' }, origin, env);
+      }
+      if (existing.status === 'accepted') return json(200, { success: true, duplicate: true, status: 'accepted', request_id: requestId }, origin, env);
+      return json(409, { error: 'REQUEST_ALREADY_IN_PROGRESS_OR_NOT_ACCEPTED', status: existing.status }, origin, env);
+    }
+
+    try {
+      const provider = await signAndSendGas(env, mail);
+      await updateOutbox(env, requestId, { status: 'accepted', provider_response: provider });
+      return json(200, { success: true, status: 'accepted', request_id: requestId, recipient, sender: SENDER }, origin, env);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'UNKNOWN_RELAY_ERROR';
+      const deferred = reason.startsWith('GAS_DEFERRED_');
+      await updateOutbox(env, requestId, { status: deferred ? 'deferred' : 'rejected', provider_response: { error: reason } });
+      return json(deferred ? 503 : 502, { success: false, status: deferred ? 'deferred' : 'rejected', error: reason, request_id: requestId }, origin, env);
+    }
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : 'UNKNOWN_ERROR';
+    const status = reason === 'AUTH_REQUIRED' || reason === 'INVALID_SESSION' ? 401 :
+      reason === 'VERIFIED_ACCOUNT_EMAIL_REQUIRED' || reason === 'BROKER_PROFILE_NOT_UNIQUE' ? 403 :
+      reason === 'GAS_RELAY_NOT_CONFIGURED' ? 503 : 400;
+    return json(status, { success: false, error: reason }, origin, env);
+  }
+}
