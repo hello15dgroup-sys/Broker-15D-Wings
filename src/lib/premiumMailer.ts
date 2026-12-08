@@ -30,6 +30,7 @@ export interface PremiumMailPayload {
   badgeText?: string;
   badgeCode?: string;
   message?: string;
+  htmlMessage?: string;
   origin?: string;
   destination?: string;
   schedule?: string;
@@ -86,7 +87,8 @@ export function generate15DWingsHtmlEmail(d: PremiumEmailTemplateData): string {
 export async function sendPremiumEmail(payload: PremiumMailPayload): Promise<boolean> {
   const missionId = payload.missionId || String(payload.meta?.mission_id || '');
   const message = payload.message || payload.messagePayload || '';
-  if (!missionId || !message.trim()) {
+  const htmlMessage = payload.htmlMessage || payload.messagePayload || '';
+  if (!missionId || (!message.trim() && !htmlMessage.trim())) {
     console.error('[Premium Mail Studio] Mission reference and message are required.');
     return false;
   }
@@ -101,7 +103,7 @@ export async function sendPremiumEmail(payload: PremiumMailPayload): Promise<boo
     // Stable across a retry of the same send within the same minute.
     // A later intentional resend gets a new key.
     const idempotencyMaterial = JSON.stringify({
-      missionId, message: message.trim(), subject: payload.subject || payload.title || '',
+      missionId, message: message.trim(), htmlMessage: htmlMessage.trim(), subject: payload.subject || payload.title || '',
       copyMethod: payload.copyMethod === 'cc' ? 'cc' : 'bcc',
       minute: Math.floor(Date.now() / 60000)
     });
@@ -119,7 +121,8 @@ export async function sendPremiumEmail(payload: PremiumMailPayload): Promise<boo
         mission_id: missionId,
         recipient_email: payload.recipientEmail || undefined,
         subject: payload.subject || payload.title || undefined,
-        message,
+        message: message || 'Please view the formatted message below.',
+        html_message: htmlMessage || undefined,
         copy_method: payload.copyMethod === 'cc' ? 'cc' : 'bcc'
       })
     });
