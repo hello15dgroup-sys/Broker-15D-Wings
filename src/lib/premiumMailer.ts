@@ -82,7 +82,7 @@ export function generate15DWingsHtmlEmail(d: PremiumEmailTemplateData): string {
 /**
  * Secure mail dispatch: requires a live Supabase session and explicit mission ID.
  * The Worker resolves the actual client recipient and the authenticated broker copy address.
- * Client-supplied HTML, sender addresses and internal recipient lists are never trusted.
+ * Client-supplied HTML is allowlist-sanitized by the Worker; sender addresses and recipient lists are server-controlled.
  */
 export async function sendPremiumEmail(payload: PremiumMailPayload): Promise<boolean> {
   const missionId = payload.missionId || String(payload.meta?.mission_id || '');
