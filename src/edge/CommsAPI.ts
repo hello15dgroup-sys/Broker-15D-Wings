@@ -286,8 +286,7 @@ export async function handleCommsTestAPI(request: Request, env: Env): Promise<Re
     }
     const recipient = user.email!;
     const subject = '15D Wings | Mail Relay Test';
-    const sentAt = new Date().toISOString();
-    const html = `<!doctype html><html><body style="margin:0;padding:32px;background:#f5f6f8;font-family:Arial,sans-serif;color:#111827"><main style="max-width:600px;margin:auto;background:#fff;border:1px solid #e5e7eb;padding:28px"><div style="font-weight:700;letter-spacing:2px">15D WINGS</div><p style="font-size:12px;color:#64748b">MAIL RELAY VERIFICATION</p><h2 style="font-size:20px">Your mail test was accepted</h2><p>This message confirms that the authenticated broker portal successfully submitted a test message through the 15D Wings mail relay.</p><p style="font-size:12px;color:#64748b">Submitted: ${escapeHtml(sentAt)}</p><p style="font-size:12px;color:#64748b">Sender: ${escapeHtml(SENDER)}</p><p style="font-size:12px;color:#64748b;border-top:1px solid #e5e7eb;padding-top:16px">15D Wings | Architects of Certainty</p></main></body></html>`;
+    const html = `<!doctype html><html><body style="margin:0;padding:32px;background:#f5f6f8;font-family:Arial,sans-serif;color:#111827"><main style="max-width:600px;margin:auto;background:#fff;border:1px solid #e5e7eb;padding:28px"><div style="font-weight:700;letter-spacing:2px">15D WINGS</div><p style="font-size:12px;color:#64748b">MAIL RELAY VERIFICATION</p><h2 style="font-size:20px">Your mail test was accepted</h2><p>This message confirms that the authenticated broker portal successfully submitted a test message through the 15D Wings mail relay.</p><p style="font-size:12px;color:#64748b">Sender: ${escapeHtml(SENDER)}</p><p style="font-size:12px;color:#64748b;border-top:1px solid #e5e7eb;padding-top:16px">15D Wings | Architects of Certainty</p></main></body></html>`;
     const mail = {
       request_id: requestId,
       to: [recipient],
