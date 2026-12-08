@@ -21,7 +21,9 @@
  * The Worker is responsible for Supabase JWT validation, mission authorization,
  * recipient association, owner CC/BCC resolution, HTML sanitization, sender policy,
  * rate limits, and durable idempotency. GAS independently verifies the signed request,
- * alias availability, basic payload shape, quota, and replay/idempotency.
+ * alias availability, basic payload shape, quota, and short-lived replay/idempotency.
+ * The Worker database remains the durable idempotency authority; Apps Script Cache is
+ * only a secondary duplicate-send guard and may evict entries.
  */
 
 var CONFIG = {
@@ -62,20 +64,20 @@ function doPost(e) {
 
     // Lock covers replay/idempotency check and send initiation.
     lock.waitLock(20000);
-    var props = PropertiesService.getScriptProperties();
+    var cache = CacheService.getScriptCache();
     var idemKey = CONFIG.IDEMPOTENCY_PREFIX + safeKey_(payload.request_id);
-    var existing = props.getProperty(idemKey);
+    var existing = cache.get(idemKey);
     if (existing) {
       lock.releaseLock();
       return jsonOutput(JSON.parse(existing));
     }
 
     var nonceKey = CONFIG.NONCE_PREFIX + safeKey_(envelope.nonce);
-    if (props.getProperty(nonceKey)) {
+    if (cache.get(nonceKey)) {
       lock.releaseLock();
       return jsonOutput({ result: 'rejected', code: 'REPLAYED_NONCE' });
     }
-    props.setProperty(nonceKey, String(Date.now()));
+    cache.put(nonceKey, String(Date.now()), 600);
 
     var aliases = GmailApp.getAliases().map(function (a) { return a.toLowerCase(); });
     if (aliases.indexOf(CONFIG.FROM_ADDRESS.toLowerCase()) === -1) {
@@ -124,7 +126,7 @@ function doPost(e) {
       accepted_at: new Date().toISOString(),
       sender: CONFIG.FROM_ADDRESS
     };
-    props.setProperty(idemKey, JSON.stringify(result));
+    cache.put(idemKey, JSON.stringify(result), 21600);
     lock.releaseLock();
 
     logMetadata_(payload, result);
@@ -188,6 +190,8 @@ function validatePayload_(p) {
     throw new Error('SENDER_NOT_ALLOWED');
   }
   if (p.attachments && !Array.isArray(p.attachments)) throw new Error('INVALID_ATTACHMENTS');
+  if (p.attachments && p.attachments.length > 8) throw new Error('TOO_MANY_ATTACHMENTS');
+  if (p.inline_images && Object.keys(p.inline_images).length > 8) throw new Error('TOO_MANY_INLINE_IMAGES');
   if (p.inline_images && typeof p.inline_images !== 'object') throw new Error('INVALID_INLINE_IMAGES');
 }
 
@@ -196,6 +200,9 @@ function decodeAttachment_(item) {
       typeof item.mime_type !== 'string' || typeof item.base64 !== 'string') {
     throw new Error('INVALID_ATTACHMENT');
   }
+  var allowed = ['application/pdf','image/png','image/jpeg','image/gif','text/plain','application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'];
+  if (allowed.indexOf(item.mime_type.toLowerCase()) === -1) throw new Error('ATTACHMENT_TYPE_NOT_ALLOWED');
+  if (/[\\/\\\\]/.test(item.filename) || item.filename.length > 160) throw new Error('INVALID_ATTACHMENT_FILENAME');
   var bytes = Utilities.base64Decode(item.base64);
   if (bytes.length > CONFIG.MAX_ATTACHMENT_BYTES) throw new Error('ATTACHMENT_TOO_LARGE');
   return Utilities.newBlob(bytes, item.mime_type, item.filename);
@@ -209,6 +216,7 @@ function decodeInlineImages_(images) {
         typeof item.mime_type !== 'string' || typeof item.base64 !== 'string') {
       throw new Error('INVALID_INLINE_IMAGE');
     }
+    if (['image/png','image/jpeg','image/gif'].indexOf(item.mime_type.toLowerCase()) === -1) throw new Error('INLINE_IMAGE_TYPE_NOT_ALLOWED');
     var bytes = Utilities.base64Decode(item.base64);
     if (bytes.length > CONFIG.MAX_ATTACHMENT_BYTES) throw new Error('INLINE_IMAGE_TOO_LARGE');
     result[cid] = Utilities.newBlob(bytes, item.mime_type, item.filename || cid);
