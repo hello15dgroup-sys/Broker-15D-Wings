@@ -1,5 +1,5 @@
 import { ChatDO } from './ChatDO';
-import { handleCommsAPI } from './CommsAPI';
+import { handleCommsAPI, handleCommsTestAPI } from './CommsAPI';
 
 export { ChatDO };
 
@@ -48,6 +48,10 @@ export default {
     // Comms API (Premium Mail Studio)
     if (url.pathname === "/api/comms/send" && request.method === "POST") {
       return handleCommsAPI(request, env);
+    }
+
+    if (url.pathname === "/api/comms/test" && request.method === "POST") {
+      return handleCommsTestAPI(request, env);
     }
 
     // Edge Auth API
