@@ -98,7 +98,15 @@ export async function sendPremiumEmail(payload: PremiumMailPayload): Promise<boo
       return false;
     }
 
-    const requestId = crypto.randomUUID().replace(/-/g, '');
+    // Stable across a retry of the same send within the same minute.
+    // A later intentional resend gets a new key.
+    const idempotencyMaterial = JSON.stringify({
+      missionId, message: message.trim(), subject: payload.subject || payload.title || '',
+      copyMethod: payload.copyMethod === 'cc' ? 'cc' : 'bcc',
+      minute: Math.floor(Date.now() / 60000)
+    });
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(idempotencyMaterial));
+    const requestId = 'm_' + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
     const response = await fetch('/api/comms/send', {
       method: 'POST',
       headers: {
