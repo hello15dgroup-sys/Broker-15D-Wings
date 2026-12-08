@@ -279,7 +279,7 @@ export async function handleCommsAPI(request: Request, env: Env): Promise<Respon
       bcc: copyMethod === 'bcc' ? [user.email!] : [],
       subject,
       html_body: finalHtml,
-      text_body: `Dear ${mission.client_name || 'Client'},\n\n${message}\n\nMission reference: ${mission.id}\n15D Wings`,
+      text_body: `Dear ${mission.client_name || 'Client'},\n\n${plainText}\n\nMission reference: ${mission.id}\n15D Wings`,
       from_address: SENDER
     };
     const payloadHash = await sha256Hex(JSON.stringify({ user_id: user.id, mission_id: mission.id, mail }));
