@@ -136,6 +136,10 @@ async function signAndSendGas(env: Env, mail: Record<string, unknown>): Promise<
   try { result = JSON.parse(responseText) as Record<string, unknown>; }
   catch { throw new Error(`GAS_INVALID_RESPONSE_${response.status}`); }
 
+  if (response.ok && result.result === 'deferred') {
+    const code = typeof result.code === 'string' ? result.code : 'PROVIDER_DEFERRED';
+    throw new Error(`GAS_DEFERRED_${code}`);
+  }
   if (!response.ok || result.result !== 'accepted') {
     const code = typeof result.code === 'string' ? result.code : `HTTP_${response.status}`;
     throw new Error(`GAS_REJECTED_${code}`);
@@ -149,7 +153,7 @@ async function writeOutbox(env: Env, record: Record<string, unknown>): Promise<v
     headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
     body: JSON.stringify(record)
   });
-  if (response.status === 409 || response.status === 400) throw new Error('IDEMPOTENCY_CONFLICT');
+  if (response.status === 409) throw new Error('IDEMPOTENCY_CONFLICT');
   if (!response.ok) throw new Error('OUTBOX_WRITE_FAILED');
 }
 
@@ -240,8 +244,9 @@ export async function handleCommsAPI(request: Request, env: Env): Promise<Respon
       return json(200, { success: true, status: 'accepted', request_id: requestId, sender: SENDER }, origin, env);
     } catch (error) {
       const reason = error instanceof Error ? error.message : 'UNKNOWN_RELAY_ERROR';
-      await updateOutbox(env, requestId, { status: 'rejected', provider_response: { error: reason } });
-      return json(502, { success: false, status: 'rejected', error: reason, request_id: requestId }, origin, env);
+      const deferred = reason.startsWith('GAS_DEFERRED_');
+      await updateOutbox(env, requestId, { status: deferred ? 'deferred' : 'rejected', provider_response: { error: reason } });
+      return json(deferred ? 503 : 502, { success: false, status: deferred ? 'deferred' : 'rejected', error: reason, request_id: requestId }, origin, env);
     }
   } catch (error) {
     const reason = error instanceof Error ? error.message : 'UNKNOWN_ERROR';
