@@ -149,3 +149,25 @@ RLS must be tenant-scoped and actor-scoped. Only server-side trusted code can tr
 - Configure Worker secrets and GAS shared signing secret outside source control.
 
 No production migrations, GAS deployment, secrets, or database rows are changed by this design document.
+
+
+## 9. GAS relay implementation artifact
+
+A first signed-relay implementation is committed at `gas/Code.gs` on the repair branch. It:
+- Accepts a signed envelope and validates HMAC-SHA256 using the GAS Script Property `GAS_HMAC_SECRET`.
+- Rejects stale requests and short-term nonce replays.
+- Uses `ops@15dwings.com.ng` only, and checks that it is present in `GmailApp.getAliases()`.
+- Sends To, CC and BCC in one GmailApp send call; no fixed internal recipients remain.
+- Supports sanitized HTML/text bodies, validated attachments and inline raster images.
+- Checks remaining daily recipient quota and returns structured result codes.
+- Uses Apps Script Cache as a secondary short-lived idempotency guard. The Worker database must remain the durable idempotency authority.
+
+### Deployment checklist (not yet performed)
+1. Copy `gas/Code.gs` into a new version of the existing Apps Script project.
+2. In Apps Script Project Settings > Script Properties, set `GAS_HMAC_SECRET` to a strong random secret (at least 32 characters). Do not commit it or send it through chat.
+3. Confirm the executing Google account returns `ops@15dwings.com.ng` from `GmailApp.getAliases()`. If it does not, configure/verify the Send mail as alias in Gmail first.
+4. Optionally set `MAIL_AUDIT_SPREADSHEET_ID` to a dedicated audit spreadsheet ID. The script logs metadata only.
+5. Deploy a new Web App version executing as the configured account. Keep the deployment URL in a Worker secret/configuration, not frontend code.
+6. Do not switch the production frontend to the new relay until the Worker route is implemented and HMAC contract tests pass.
+
+The GAS script is a repository artifact only. It has not been copied into Apps Script, deployed, or connected to production.
