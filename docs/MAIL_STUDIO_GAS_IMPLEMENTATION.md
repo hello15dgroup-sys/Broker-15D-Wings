@@ -25,7 +25,7 @@ The Mail Studio is an authenticated, mission-aware communication composer. It is
 5. Worker returns only the mission fields allowed for that actor and communication purpose.
 6. If the mission ID, actor entitlement, or recipient association cannot be established, no mission data is returned and no send is permitted.
 
-The current repository audit identified legacy and modern schema drift. Before implementing the query, inspect the live schema and identify the authoritative mission-to-broker and mission-to-recipient relationships. Do not guess column names or fall back to email-only ownership.
+The live schema has now been inspected read-only. `public.missions` has `id` (text), `broker_id` (text), `client_email` (text), `client_name` (text), `client_id` (uuid), route fields, `legs` (jsonb), `status`, payment fields and other mission state. `public.brokers` has `id` (uuid), `auth_user_id` (uuid), and email/profile fields. There is no declared foreign key from `missions` to `brokers` or `clients`; the existing broker ownership convention is therefore a logical relationship that must be validated explicitly (candidate: `missions.broker_id = brokers.id::text` and `brokers.auth_user_id = authenticated user ID`). The recipient email must match the mission's `client_email` exactly after normalization, with any `client_id` cross-check only after its actual semantics are confirmed. `broker_clients` and legacy `clients` are separate models; do not assume they are interchangeable. Before relying on the candidate ownership join, test it against known broker-owned missions and confirm the intended assignment rules. The `missions` table has RLS enabled but the earlier audit found no policies, so browser-side direct reads are not an acceptable implementation. Do not guess column names or fall back to email-only ownership.
 
 ### Editable mission fields
 - Database values are inserted into the composer as initial values / merge fields.
@@ -120,7 +120,7 @@ Domain verification is not equivalent to Gmail sender authorization. Until `ACTI
 
 ## 6. Data and audit model (migration proposal, not applied)
 
-Use dedicated records rather than overloading broker or mission rows:
+Use dedicated records rather than overloading broker or mission rows. The existing `occ_mail_outbox` table is an OCC-specific queue with a distinct authentication/ownership model; do not reuse it for broker Mail Studio until its ownership, worker and policy semantics are deliberately unified. The broker mail feature needs its own isolated records:
 - `mail_sender_domains`: tenant/broker owner, normalized domain, status, DNS challenge hash, SPF/DKIM/DMARC evidence, Google sender reference, verified/approved timestamps, audit actor.
 - `mail_sender_addresses`: tenant, address, sender type, provider identity reference, status, approved From flag.
 - `mail_templates`: tenant/platform scope, name, subject, HTML/text body, allowed merge fields, version, active flag.
