@@ -10,6 +10,65 @@ type SupabaseUser = {
 type BrokerProfile = { id: string; auth_user_id: string; email?: string | null };
 type Mission = { id: string; broker_id: string | null; client_email: string | null; client_name?: string | null };
 
+
+const EMAIL_TAGS = new Set([
+  'html','head','body','main','div','p','span','strong','b','em','i','u','br','hr',
+  'table','thead','tbody','tfoot','tr','td','th','h1','h2','h3','ul','ol','li','a'
+]);
+const EMAIL_STYLE_PROPERTIES = new Set([
+  'color','background','background-color','font-family','font-size','font-weight','font-style',
+  'line-height','letter-spacing','text-align','text-decoration','vertical-align','white-space',
+  'display','width','max-width','min-width','margin','margin-top','margin-bottom','padding',
+  'padding-top','padding-right','padding-bottom','padding-left','border','border-top',
+  'border-right','border-bottom','border-left','border-collapse','border-radius'
+]);
+
+async function sanitizeEmailHtml(input: string): Promise<string> {
+  if (!input || input.length > 50000) throw new Error('HTML_MESSAGE_REQUIRED_OR_TOO_LONG');
+  const rewriter = new HTMLRewriter().on('*', {
+    element(element) {
+      const tag = element.tagName.toLowerCase();
+      if (!EMAIL_TAGS.has(tag)) {
+        if (['script','style','iframe','object','embed','svg','math','form','input','button','textarea','select','video','audio'].includes(tag)) {
+          element.remove();
+        } else {
+          element.removeAndKeepContent();
+        }
+        return;
+      }
+
+      for (const attribute of Array.from(element.attributes)) {
+        const name = attribute.name.toLowerCase();
+        if (name === 'style') {
+          const declarations = attribute.value.split(';').map(part => part.trim()).filter(Boolean);
+          const safe = declarations.flatMap(declaration => {
+            const split = declaration.indexOf(':');
+            if (split < 1) return [];
+            const property = declaration.slice(0, split).trim().toLowerCase();
+            const value = declaration.slice(split + 1).trim();
+            if (!EMAIL_STYLE_PROPERTIES.has(property) ||
+                !value || value.length > 160 ||
+                /url\s*\(|expression\s*\(|javascript:|@import|behavior\s*:/i.test(value) ||
+                !/^[a-zA-Z0-9#(),.%\s"'_-]+$/.test(value)) return [];
+            return [`${property}:${value}`];
+          });
+          if (safe.length) element.setAttribute('style', safe.join(';'));
+          else element.removeAttribute('style');
+        } else if (name === 'href' && tag === 'a') {
+          if (!/^https:\/\//i.test(attribute.value)) element.removeAttribute('href');
+          else element.setAttribute('rel', 'noopener noreferrer');
+        } else if (!['href','alt','width','height'].includes(name)) {
+          element.removeAttribute(name);
+        }
+      }
+    }
+  });
+  const transformed = rewriter.transform(new Response(input, {
+    headers: { 'Content-Type': 'text/html; charset=utf-8' }
+  }));
+  return await transformed.text();
+}
+
 const JSON_HEADERS = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
 const SENDER = 'ops@15dwings.com.ng';
 
@@ -192,7 +251,7 @@ export async function handleCommsAPI(request: Request, env: Env): Promise<Respon
     const user = await authenticate(request, env);
     const broker = await getBroker(env, user);
     const body = await request.json() as {
-      mission_id?: string; recipient_email?: string; subject?: string; message?: string;
+      mission_id?: string; recipient_email?: string; subject?: string; message?: string; html_message?: string;
       copy_method?: 'cc' | 'bcc'; request_id?: string;
     };
 
@@ -202,13 +261,15 @@ export async function handleCommsAPI(request: Request, env: Env): Promise<Respon
     if (!/^[A-Za-z0-9_-]{12,120}$/.test(requestId)) return json(400, { error: 'VALID_IDEMPOTENCY_KEY_REQUIRED' }, origin, env);
     if (!/^[A-Za-z0-9-]{3,80}$/.test(missionId)) return json(400, { error: 'INVALID_MISSION_ID' }, origin, env);
     if (!message || message.length > 20000) return json(400, { error: 'MESSAGE_REQUIRED_OR_TOO_LONG' }, origin, env);
+    const suppliedHtml = typeof body.html_message === 'string' ? body.html_message : '';
+    const html = suppliedHtml ? await sanitizeEmailHtml(suppliedHtml) : '';
     const copyMethod = body.copy_method === 'cc' ? 'cc' : 'bcc';
 
     const recipientInput = typeof body.recipient_email === 'string' ? body.recipient_email.trim() : undefined;
     const mission = await getAuthorizedMission(env, broker, missionId, recipientInput);
     const recipient = mission.client_email!;
     const subject = String(body.subject || `15D Wings | Mission ${mission.id}`).trim().slice(0, 240);
-    const html = `<!doctype html><html><body style="margin:0;padding:32px;background:#f5f6f8;font-family:Arial,sans-serif;color:#111827"><div style="max-width:640px;margin:auto;background:#fff;border:1px solid #e5e7eb;padding:28px"><div style="font-weight:700;letter-spacing:2px">15D WINGS</div><p style="font-size:12px;color:#64748b">MISSION COMMUNICATION</p><p>Dear ${escapeHtml(mission.client_name || 'Client')},</p><p style="white-space:pre-wrap;line-height:1.6">${escapeHtml(message)}</p><p style="font-size:12px;color:#64748b;border-top:1px solid #e5e7eb;padding-top:16px">Mission reference: ${escapeHtml(mission.id)}</p><p style="font-size:12px;color:#64748b">15D Wings | Architects of Certainty</p></div></body></html>`;
+    const finalHtml = html || `<!doctype html><html><body style="margin:0;padding:32px;background:#f5f6f8;font-family:Arial,sans-serif;color:#111827"><div style="max-width:640px;margin:auto;background:#fff;border:1px solid #e5e7eb;padding:28px"><div style="font-weight:700;letter-spacing:2px">15D WINGS</div><p style="font-size:12px;color:#64748b">MISSION COMMUNICATION</p><p>Dear ${escapeHtml(mission.client_name || 'Client')},</p><p style="white-space:pre-wrap;line-height:1.6">${escapeHtml(message)}</p><p style="font-size:12px;color:#64748b;border-top:1px solid #e5e7eb;padding-top:16px">Mission reference: ${escapeHtml(mission.id)}</p><p style="font-size:12px;color:#64748b">15D Wings | Architects of Certainty</p></div></body></html>`;
     const mail = {
       request_id: requestId,
       mission_id: mission.id,
@@ -216,7 +277,7 @@ export async function handleCommsAPI(request: Request, env: Env): Promise<Respon
       cc: copyMethod === 'cc' ? [user.email!] : [],
       bcc: copyMethod === 'bcc' ? [user.email!] : [],
       subject,
-      html_body: html,
+      html_body: finalHtml,
       text_body: `Dear ${mission.client_name || 'Client'},\n\n${message}\n\nMission reference: ${mission.id}\n15D Wings`,
       from_address: SENDER
     };
