@@ -8,10 +8,11 @@ assets = { directory = "./dist" }
 # > npx wrangler secret put SUPABASE_URL
 # > npx wrangler secret put SUPABASE_SERVICE_ROLE_KEY
 # > npx wrangler secret put GAS_HMAC_SECRET
-# Set ALLOWED_ORIGINS in Worker Variables to comma-separated exact HTTPS portal origins.
+# ALLOWED_ORIGINS contains exact HTTPS portal origins; add additional origins only when approved.
 
 [vars]
 GAS_WEBHOOK_URL = "https://script.google.com/macros/s/AKfycby2M4zA3SvM1Ec_cNK-L7p-F-SkD2kbvs5IGrIMYceQSt7IPE3H_QJQTiIwsyhdlKCS/exec"
+ALLOWED_ORIGINS = "https://broker.15dwings.com.ng"
 
 [[r2_buckets]]
 binding = "OPERATOR_DOCS"
