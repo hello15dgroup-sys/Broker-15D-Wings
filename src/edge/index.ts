@@ -17,6 +17,8 @@ export interface Env {
   SUPABASE_SERVICE_ROLE_KEY: string;
   CHAT_DO: DurableObjectNamespace;
   GAS_WEBHOOK_URL: string;
+  GAS_HMAC_SECRET: string;
+  ALLOWED_ORIGINS: string;
   AI: any;
 }
 
@@ -29,7 +31,7 @@ export default {
         headers: {
           "Access-Control-Allow-Origin": "*",
           "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-          "Access-Control-Allow-Headers": "Content-Type, Authorization",
+          "Access-Control-Allow-Headers": "Content-Type, Authorization, Idempotency-Key",
         }
       });
     }
