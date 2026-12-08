@@ -171,3 +171,40 @@ A first signed-relay implementation is committed at `gas/Code.gs` on the repair 
 6. Do not switch the production frontend to the new relay until the Worker route is implemented and HMAC contract tests pass.
 
 The GAS script is a repository artifact only. It has not been copied into Apps Script, deployed, or connected to production.
+
+
+## 10. Secure Worker relay implementation (repair branch)
+
+The repair branch now routes the browser mail client through `POST /api/comms/send`; the browser no longer calls GAS directly and cannot select the sender or an arbitrary internal-copy address.
+
+Worker behavior:
+- Validates the Supabase access token through Supabase Auth `/auth/v1/user`.
+- Requires a confirmed account email and resolves exactly one broker profile by `brokers.auth_user_id`.
+- Uses the authenticated account email as the broker's CC/BCC copy address (BCC by default).
+- Resolves the recipient from the mission's registered `client_email`; an optional submitted recipient must match it.
+- Requires mission ownership through `missions.broker_id = brokers.id`. A missing/null ownership link fails closed.
+- Escapes user message text into a constrained HTML email; browser-supplied HTML, From address and internal recipient lists are not accepted.
+- Signs the exact serialized mail payload using HMAC-SHA256 with the canonical string `timestamp + newline + nonce + newline + payload`.
+- Requires GAS to return HTTP success and JSON `result: "accepted"`; a fetch completion alone is never reported as a send success.
+- Uses the dedicated `premium_mail_outbox` table and unique request ID for durable idempotency and provider response state.
+
+### Required database migration
+
+The repair branch includes `supabase/migrations/20261208230000_premium_mail_outbox.sql`. It has **not** been applied to Supabase. Review and apply it to the intended environment before enabling the Worker route. It creates a server-only outbox table with RLS enabled and no browser-role grants.
+
+### Required Cloudflare configuration
+
+- `GAS_WEBHOOK_URL` is set in `wrangler.toml` to the newly supplied Apps Script deployment endpoint.
+- `GAS_HMAC_SECRET` must remain a Cloudflare secret and must exactly match the Apps Script Script Property.
+- `ALLOWED_ORIGINS` must be configured as a comma-separated list of exact HTTPS origins serving the portal (origins only; no paths). The Worker rejects missing or unlisted origins.
+- `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` must already be configured as Worker secrets/variables. The service-role key is server-side only.
+
+### Explicit activation blockers
+
+1. The outbox migration must be applied and verified.
+2. Set `ALLOWED_ORIGINS` to the actual portal origin(s).
+3. Confirm the deployed GAS endpoint is running this exact `gas/Code.gs` version and the sender alias is available.
+4. Mission ownership remains a hard blocker: the last live schema inspection found all 117 existing mission rows had `broker_id IS NULL`. Those rows will be denied by the Worker until a separately audited ownership mapping is established. Do not backfill ownership from matching email addresses without a verified business rule.
+5. Build and run the repository typecheck/build and then deploy the repair branch to a staging Worker before production.
+
+This is a code implementation on the repair branch, not a production deployment. No Supabase migration has been applied and no email has been sent by this change.
