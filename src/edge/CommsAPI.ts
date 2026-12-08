@@ -260,9 +260,10 @@ export async function handleCommsAPI(request: Request, env: Env): Promise<Respon
     const requestId = String(request.headers.get('Idempotency-Key') || body.request_id || '').trim();
     if (!/^[A-Za-z0-9_-]{12,120}$/.test(requestId)) return json(400, { error: 'VALID_IDEMPOTENCY_KEY_REQUIRED' }, origin, env);
     if (!/^[A-Za-z0-9-]{3,80}$/.test(missionId)) return json(400, { error: 'INVALID_MISSION_ID' }, origin, env);
-    if (!message || message.length > 20000) return json(400, { error: 'MESSAGE_REQUIRED_OR_TOO_LONG' }, origin, env);
     const suppliedHtml = typeof body.html_message === 'string' ? body.html_message : '';
+    if ((!message && !suppliedHtml) || message.length > 20000) return json(400, { error: 'MESSAGE_REQUIRED_OR_TOO_LONG' }, origin, env);
     const html = suppliedHtml ? await sanitizeEmailHtml(suppliedHtml) : '';
+    const plainText = message || 'Please view the formatted message in an HTML-compatible email client.';
     const copyMethod = body.copy_method === 'cc' ? 'cc' : 'bcc';
 
     const recipientInput = typeof body.recipient_email === 'string' ? body.recipient_email.trim() : undefined;
