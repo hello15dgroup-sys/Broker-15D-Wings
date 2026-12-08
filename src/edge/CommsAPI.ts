@@ -204,7 +204,8 @@ export async function handleCommsAPI(request: Request, env: Env): Promise<Respon
     if (!message || message.length > 20000) return json(400, { error: 'MESSAGE_REQUIRED_OR_TOO_LONG' }, origin, env);
     const copyMethod = body.copy_method === 'cc' ? 'cc' : 'bcc';
 
-    const mission = await getAuthorizedMission(env, broker, missionId, body.recipient_email);
+    const recipientInput = typeof body.recipient_email === 'string' ? body.recipient_email.trim() : undefined;
+    const mission = await getAuthorizedMission(env, broker, missionId, recipientInput);
     const recipient = mission.client_email!;
     const subject = String(body.subject || `15D Wings | Mission ${mission.id}`).trim().slice(0, 240);
     const html = `<!doctype html><html><body style="margin:0;padding:32px;background:#f5f6f8;font-family:Arial,sans-serif;color:#111827"><div style="max-width:640px;margin:auto;background:#fff;border:1px solid #e5e7eb;padding:28px"><div style="font-weight:700;letter-spacing:2px">15D WINGS</div><p style="font-size:12px;color:#64748b">MISSION COMMUNICATION</p><p>Dear ${escapeHtml(mission.client_name || 'Client')},</p><p style="white-space:pre-wrap;line-height:1.6">${escapeHtml(message)}</p><p style="font-size:12px;color:#64748b;border-top:1px solid #e5e7eb;padding-top:16px">Mission reference: ${escapeHtml(mission.id)}</p><p style="font-size:12px;color:#64748b">15D Wings | Architects of Certainty</p></div></body></html>`;
