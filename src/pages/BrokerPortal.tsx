@@ -746,13 +746,43 @@ export default function BrokerPortal() {
         }
         if (memberships?.length === 1) {
           teamMembership = memberships[0];
+
+          if (teamMembership.member_status === "INVITED") {
+            const activationResponse = await fetch("/api/broker/team", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${session.access_token}`,
+              },
+              cache: "no-store",
+              body: JSON.stringify({ action: "activate_invitation" }),
+            });
+            const activationPayload = await activationResponse.json().catch(() => ({}));
+            if (!activationResponse.ok || !activationPayload?.success) {
+              setSessionVerified(false);
+              await supabase.auth.signOut();
+              setAuthError("Your organisation invitation has not been verified or activated. Use the invitation email, then sign in again.");
+              return;
+            }
+            const { data: refreshedMemberships, error: refreshError } = await supabase
+              .from("broker_team_members")
+              .select("id, broker_id, is_active, member_status, team_admin, can_create_missions")
+              .eq("auth_user_id", authId)
+              .limit(2);
+            if (refreshError || refreshedMemberships?.length !== 1) {
+              setSessionVerified(false);
+              await supabase.auth.signOut();
+              setAuthError("The organisation membership could not be confirmed. Contact 15D Operations.");
+              return;
+            }
+            teamMembership = refreshedMemberships[0];
+          }
+
           if (
-            teamMembership.member_status === "REVOKED" ||
-            teamMembership.member_status === "SUSPENDED" ||
-            (!teamMembership.is_active && teamMembership.member_status !== "INVITED")
+            teamMembership.member_status !== "ACTIVE" ||
+            !teamMembership.is_active
           ) {
             setSessionVerified(false);
-            sessionStorage.removeItem("broker_verified");
             await supabase.auth.signOut();
             setAuthError("Your broker organisation access is inactive. Contact your organisation administrator.");
             return;
@@ -765,7 +795,6 @@ export default function BrokerPortal() {
             .maybeSingle();
           if (parentError || !parentBroker || parentBroker.platform_access_status !== "ACTIVE") {
             setSessionVerified(false);
-            sessionStorage.removeItem("broker_verified");
             await supabase.auth.signOut();
             setAuthError("The broker organisation is unavailable or suspended by 15D.");
             return;
