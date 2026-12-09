@@ -1568,7 +1568,7 @@ export default function BrokerPortal() {
     setAuthError("");
     const typedCode = otpDigits.join("").trim();
     const cleanEmail = inputEmail.trim().toLowerCase();
-    if (!cleanEmail || !/^\\d{6}$/.test(typedCode)) {
+    if (!cleanEmail || !/^\d{6}$/.test(typedCode)) {
       setAuthError("Enter the six-digit verification code sent by Supabase Auth.");
       return;
     }
