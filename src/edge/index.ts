@@ -224,8 +224,10 @@ async function handleBrokerTeamManagement(request: Request, env: Env): Promise<R
             .select("id, account_type, platform_access_status, auth_user_id")
             .eq("id", membership.broker_id).maybeSingle();
           if (parentError) throw parentError;
-          broker = parentBroker;
-          isOrganisationAdmin = true;
+          if (parentBroker?.platform_access_status === "ACTIVE") {
+            broker = parentBroker;
+            isOrganisationAdmin = true;
+          }
         }
       }
     }
@@ -240,6 +242,9 @@ async function handleBrokerTeamManagement(request: Request, env: Env): Promise<R
     }
 
     if (!broker) return respond(403, { success: false, error: "BROKER_ORGANISATION_ADMIN_REQUIRED" });
+    if (!isPlatformAdmin && broker.platform_access_status !== "ACTIVE") {
+      return respond(403, { success: false, error: "BROKER_ACCOUNT_SUSPENDED" });
+    }
     if (!isPlatformAdmin && !isOrganisationAdmin) {
       return respond(403, { success: false, error: "BROKER_ORGANISATION_ADMIN_REQUIRED" });
     }
@@ -303,7 +308,10 @@ async function handleBrokerTeamManagement(request: Request, env: Env): Promise<R
         member_status: "INVITED",
         invited_by_auth_user_id: actor.id,
       }).select("id, email, full_name, role, team_admin, can_create_missions, is_active, member_status, invited_at").single();
-      if (insertError) throw insertError;
+      if (insertError) {
+        await admin.auth.admin.deleteUser(inviteResult.user.id).catch(() => undefined);
+        throw insertError;
+      }
       await audit("BROKER_TEAM_MEMBER_INVITED", inviteResult.user.id, member.id, {
         role, team_admin: member.team_admin, can_create_missions: member.can_create_missions,
       });
@@ -326,6 +334,11 @@ async function handleBrokerTeamManagement(request: Request, env: Env): Promise<R
         const patch: Record<string, unknown> = {};
         if (typeof body.teamAdmin === "boolean") patch.team_admin = body.teamAdmin;
         if (typeof body.canCreateMissions === "boolean") patch.can_create_missions = body.canCreateMissions;
+        if (typeof body.role === "string") {
+          const allowedRoles = ["LEAD_BROKER", "CHARTER_DISPATCHER", "JUNIOR_BROKER", "COMMISSION_ANALYST"];
+          if (!allowedRoles.includes(body.role)) return respond(400, { success: false, error: "INVALID_TEAM_ROLE" });
+          patch.role = body.role;
+        }
         if (!Object.keys(patch).length) return respond(400, { success: false, error: "NO_PERMISSION_CHANGES_SUPPLIED" });
         const { data: updated, error: updateError } = await admin.from("broker_team_members")
           .update({ ...patch, updated_at: new Date().toISOString() })
