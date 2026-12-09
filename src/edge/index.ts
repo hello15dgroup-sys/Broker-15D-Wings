@@ -41,7 +41,7 @@ async function handleBrokerMissionTicket(request: Request, env: Env): Promise<Re
   if (!origin || !allowedOrigins.includes(origin)) {
     return respond(403, { success: false, error: "BROKER_PORTAL_ORIGIN_DENIED" });
   }
-  if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY || !env.VIP_APP_ORIGIN) {
+  if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
     return respond(503, { success: false, error: "BROKER_MISSION_BRIDGE_NOT_CONFIGURED" });
   }
 
@@ -77,13 +77,17 @@ async function handleBrokerMissionTicket(request: Request, env: Env): Promise<Re
       brokerId = principal.id;
       canCreateMissions = true;
     } else {
-      const { data: member, error: memberError } = await admin
+      const { data: members, error: memberError } = await admin
         .from("broker_team_members")
         .select("id, broker_id, is_active, member_status, can_create_missions")
         .eq("auth_user_id", user.id)
-        .maybeSingle();
+        .limit(2);
       if (memberError) throw memberError;
-      if (!member || !member.is_active || member.member_status !== "ACTIVE") {
+      if (!members || members.length !== 1) {
+        return respond(403, { success: false, error: members?.length ? "BROKER_MEMBERSHIP_SELECTION_REQUIRED" : "BROKER_TEAM_MEMBERSHIP_INACTIVE" });
+      }
+      const member = members[0];
+      if (!member.is_active || member.member_status !== "ACTIVE") {
         return respond(403, { success: false, error: "BROKER_TEAM_MEMBERSHIP_INACTIVE" });
       }
 
@@ -111,13 +115,14 @@ async function handleBrokerMissionTicket(request: Request, env: Env): Promise<Re
     const tokenHash = Array.from(new Uint8Array(digest)).map((byte) => byte.toString(16).padStart(2, "0")).join("");
     const expiresAt = new Date(Date.now() + 60_000).toISOString();
 
+    const vipAppOrigin = env.VIP_APP_ORIGIN || "https://vip.15dwings.com.ng";
     const { error: insertError } = await admin.from("broker_mission_launch_tickets").insert({
       token_hash: tokenHash,
       broker_id: brokerId,
       auth_user_id: user.id,
       team_member_id: teamMemberId,
       audience: "vip-client-mission",
-      origin: env.VIP_APP_ORIGIN,
+      origin: vipAppOrigin,
       expires_at: expiresAt,
     });
     if (insertError) throw insertError;
