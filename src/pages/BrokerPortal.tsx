@@ -802,6 +802,13 @@ export default function BrokerPortal() {
         broker = newBroker;
       }
 
+      if (broker && broker.platform_access_status !== "ACTIVE") {
+        setSessionVerified(false);
+        await supabase.auth.signOut();
+        setAuthError("This broker account is suspended by 15D Operations.");
+        return;
+      }
+
       if (broker) {
         setSessionVerified(true);
         setBrokerDbRecord({
@@ -836,7 +843,7 @@ export default function BrokerPortal() {
         }));
         // Only show modal if legal_first_name is missing or placeholder AND not previously completed
         const profileCompleted = localStorage.getItem("15d_profile_completed");
-        if ((!broker.legal_first_name || broker.legal_first_name === "Executive") && !profileCompleted) {
+        if (!teamMembership && (!broker.legal_first_name || broker.legal_first_name === "Executive") && !profileCompleted) {
           setShowUserProfileModal(true);
         }
       } else {
@@ -1500,11 +1507,7 @@ export default function BrokerPortal() {
         throw new Error(error?.message || "Invalid Supabase authentication credentials.");
       }
 
-      try {
-        sessionStorage.setItem("broker_verified", "true");
-      } catch {}
-      setSessionVerified(true);
-
+      // The auth-state listener confirms broker identity before exposing the dashboard.
     } catch (err: any) {
       setAuthError(err.message || "Access Denied: Unauthorized executive credential.");
     } finally {
@@ -1537,8 +1540,6 @@ export default function BrokerPortal() {
       if (error) throw error;
 
       if (data.session) {
-        sessionStorage.setItem("broker_verified", "true");
-        setSessionVerified(true);
         setAuthStep("PROFILE_SETUP");
       } else {
         setOtpDigits(["", "", "", "", "", ""]);
@@ -2592,9 +2593,7 @@ export default function BrokerPortal() {
                 }}
                 onSuccess={(reqId) => {
                   setShowBookFlightIframe(false);
-                  setSearchParams({ missionId: reqId, verified: "true" });
-                  setSessionVerified(true);
-                  sessionStorage.setItem("broker_verified", "true");
+                  setSearchParams({ missionId: reqId });
                   refetch();
                 }}
               />
