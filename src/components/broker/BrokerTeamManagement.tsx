@@ -100,7 +100,7 @@ export default function BrokerTeamManagement({ brokerId }: { brokerId?: string }
     }
   };
 
-  const changePermission = async (member: BrokerTeamMember, patch: { teamAdmin?: boolean; canCreateMissions?: boolean }) => {
+  const changePermission = async (member: BrokerTeamMember, patch: { teamAdmin?: boolean; canCreateMissions?: boolean; role?: string }) => {
     setBusy(true);
     setError("");
     setNotice("");
@@ -226,7 +226,7 @@ export default function BrokerTeamManagement({ brokerId }: { brokerId?: string }
                         )}
                       </div>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 border-t border-slate-100 pt-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 border-t border-slate-100 pt-3">
                       <label className="flex items-center gap-2 text-xs text-slate-700">
                         <input type="checkbox" checked={member.can_create_missions} disabled={busy || member.member_status === "REVOKED"} onChange={(e) => changePermission(member, { canCreateMissions: e.target.checked })} />
                         Mission creation permitted
@@ -234,6 +234,12 @@ export default function BrokerTeamManagement({ brokerId }: { brokerId?: string }
                       <label className="flex items-center gap-2 text-xs text-slate-700">
                         <input type="checkbox" checked={member.team_admin} disabled={busy || member.member_status === "REVOKED"} onChange={(e) => changePermission(member, { teamAdmin: e.target.checked })} />
                         Team administrator
+                      </label>
+                      <label className="flex items-center gap-2 text-xs text-slate-700">
+                        Role
+                        <select value={member.role} disabled={busy || member.member_status === "REVOKED"} onChange={(e) => changePermission(member, { role: e.target.value })} className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] text-slate-800">
+                          {ROLE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                        </select>
                       </label>
                     </div>
                   </div>
