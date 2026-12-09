@@ -837,19 +837,6 @@ export default function BrokerPortal() {
           accountType: broker.account_type || "INDIVIDUAL",
           isTeamMember: Boolean(teamMembership),
         }));
-        if (!teamMembership) {
-          try {
-            const beRes = await fetch(`/api/auth/profile?email=${encodeURIComponent(email)}`);
-            if (beRes.ok) {
-              const beData = await beRes.json();
-              if (beData?.profile?.legalFirstName) setLegalFirstName(beData.profile.legalFirstName);
-              if (beData?.profile?.legalLastName) setLegalLastName(beData.profile.legalLastName);
-              if (beData?.profile?.organization) setOrganization(beData.profile.organization);
-              if (beData?.profile?.dateOfBirth) setDateOfBirth(beData.profile.dateOfBirth);
-            }
-          } catch {}
-        }
-
         // Only show modal if legal_first_name is missing or placeholder AND not previously completed
         const profileCompleted = localStorage.getItem("15d_profile_completed");
         if ((!broker.legal_first_name || broker.legal_first_name === "Executive") && !profileCompleted) {
@@ -899,54 +886,42 @@ export default function BrokerPortal() {
           return;
         }
 
-        // 1. Fetch from Supabase with resilient lookup by auth_user_id OR email
+        // Resolve only by the authenticated Supabase user ID or an explicit team membership.
+        // Email matching and legacy backend profile lookups are not identity proofs.
+        if (!user.user?.id) {
+          setHasVerifiedOperator(false);
+          return;
+        }
+
         let broker: any = null;
-        if (user.user?.id) {
-          const { data: bById } = await supabase
-            .from("brokers")
-            .select("id, referral_code, company_name, agency_name, organization, email, is_verified, legal_first_name, legal_last_name, full_name, date_of_birth")
-            .eq("auth_user_id", user.user.id)
-            .maybeSingle();
-          broker = bById;
-        }
+        const { data: principalBroker } = await supabase
+          .from("brokers")
+          .select("*")
+          .eq("auth_user_id", user.user.id)
+          .maybeSingle();
+        broker = principalBroker;
 
-        if (!broker && activeEmail) {
-          const { data: bByEmail } = await supabase
-            .from("brokers")
-            .select("id, referral_code, company_name, agency_name, organization, email, is_verified, legal_first_name, legal_last_name, full_name, date_of_birth")
-            .eq("email", activeEmail.toLowerCase().trim())
-            .maybeSingle();
-          broker = bByEmail;
-        }
-
-        // 2. Fetch from backend API endpoint for low latency and state assurance
         if (!broker) {
-          try {
-            const actRes = await fetch(`/api/brokers/active?email=${encodeURIComponent(activeEmail)}`);
-            if (actRes.ok) {
-              const actData = await actRes.json();
-              if (actData?.broker?.id) {
-                broker = actData.broker;
-              }
-            }
-          } catch (actErr) {
-            console.warn("Active broker query notice:", actErr);
-          }
-        }
-
-        try {
-          const beRes = await fetch(`/api/auth/profile?email=${encodeURIComponent(activeEmail)}`);
-          if (beRes.ok) {
-            const beData = await beRes.json();
-            if (beData?.profile?.legalFirstName) {
-              setLegalFirstName(beData.profile.legalFirstName);
-              if (beData.profile.legalLastName) setLegalLastName(beData.profile.legalLastName);
-              if (beData.profile.organization) setOrganization(beData.profile.organization);
-              if (beData.profile.dateOfBirth) setDateOfBirth(beData.profile.dateOfBirth);
+          const { data: memberships, error: membershipError } = await supabase
+            .from("broker_team_members")
+            .select("id, broker_id, is_active, member_status")
+            .eq("auth_user_id", user.user.id)
+            .limit(2);
+          if (membershipError) throw membershipError;
+          if (memberships?.length === 1) {
+            const member = memberships[0];
+            if (
+              (member.is_active && member.member_status === "ACTIVE") ||
+              member.member_status === "INVITED"
+            ) {
+              const { data: parentBroker } = await supabase
+                .from("brokers")
+                .select("*")
+                .eq("id", member.broker_id)
+                .maybeSingle();
+              if (parentBroker?.platform_access_status === "ACTIVE") broker = parentBroker;
             }
           }
-        } catch (beErr) {
-          console.warn("Backend profile query notice:", beErr);
         }
 
         if (broker) {
@@ -2134,14 +2109,14 @@ export default function BrokerPortal() {
                 >
                   <div className="space-y-1.5">
                     <label className="font-sync uppercase text-[9px] text-gray-950 block ml-1   font-bold">
-                      {generatedSignupOtp ? `EMAIL ADDRESS (${inputEmail})` : `PHONE NUMBER (${countryCode} ${inputPhone || "801 234 5678"})`}
+                      {inputEmail ? `EMAIL ADDRESS (${inputEmail})` : `PHONE NUMBER (${countryCode} ${inputPhone || "801 234 5678"})`}
                     </label>
                   </div>
 
                   <div className="space-y-2">
                     <div className="flex justify-between items-center">
                       <label className="font-sync uppercase text-[9px] text-gray-950 block ml-1   font-bold">
-                        {generatedSignupOtp ? "EMAIL VERIFICATION CODE (OTP)" : "SMS VERIFICATION CODE"}
+                        {inputEmail ? "EMAIL VERIFICATION CODE (OTP)" : "SMS VERIFICATION CODE"}
                       </label>
                     </div>
 
