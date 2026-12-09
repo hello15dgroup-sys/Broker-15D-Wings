@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ShieldCheck,
@@ -22,7 +22,6 @@ interface VipEscrowIframeProps {
   hoursToDeparture?: number;
   initialMissionId?: string;
   initialEmail?: string;
-  brokerId?: string;
 }
 
 interface QueriedPaymentStatus {
@@ -41,9 +40,13 @@ export const VipEscrowIframe: React.FC<VipEscrowIframeProps> = ({
   hoursToDeparture = 36,
   initialMissionId = '',
   initialEmail = '',
-  brokerId = '896ac12c-7d89-4ac9-a451-8edffee3ed09'
 }) => {
   // Mission ID & Booking Email fields: initialized BLANK as requested for sensitive data security
+  const portalSrc = 'https://vip.15dwings.com.ng';
+  const portalOrigin = new URL(portalSrc).origin;
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const fullscreenIframeRef = useRef<HTMLIFrameElement | null>(null);
+
   const [missionIdInput, setMissionIdInput] = useState(initialMissionId || '');
   const [bookingEmailInput, setBookingEmailInput] = useState(initialEmail || '');
   const [copiedCode, setCopiedCode] = useState(false);
@@ -55,6 +58,53 @@ export const VipEscrowIframe: React.FC<VipEscrowIframeProps> = ({
   const [isGeneratingStatus, setIsGeneratingStatus] = useState(false);
   const [queryError, setQueryError] = useState<string | null>(null);
   const [paymentStatusResult, setPaymentStatusResult] = useState<QueriedPaymentStatus | null>(null);
+
+  // The VIP app asks for a broker launch ticket after its own listener is ready.
+  // The parent validates the iframe origin and source before issuing a one-use ticket.
+  useEffect(() => {
+    const handleVipReady = async (event: MessageEvent) => {
+      const source = event.source as Window | null;
+      const isOurIframe =
+        source === iframeRef.current?.contentWindow ||
+        source === fullscreenIframeRef.current?.contentWindow;
+      if (
+        event.origin !== portalOrigin ||
+        !isOurIframe ||
+        event.data?.type !== '15D_VIP_READY'
+      ) return;
+
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session?.access_token) {
+          throw new Error('Your Broker session is not active. Sign in again to use the VIP portal.');
+        }
+
+        const response = await fetch('/api/broker/mission-ticket', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${session.access_token}`,
+          },
+          cache: 'no-store',
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok || !payload?.success || !payload?.ticket) {
+          throw new Error(payload?.error || 'Broker access could not be verified for the VIP portal.');
+        }
+
+        source?.postMessage(
+          { type: '15D_BROKER_MISSION_TICKET', ticket: payload.ticket },
+          portalOrigin,
+        );
+      } catch (error: any) {
+        setQueryError(error?.message || 'Secure broker handoff failed.');
+      }
+    };
+
+    window.addEventListener('message', handleVipReady);
+    return () => window.removeEventListener('message', handleVipReady);
+  }, []);
+
 
   // Queries backend database (Supabase + server.ts) to populate sensitive fields and log broker ID
   const handleGeneratePaymentStatus = async (e?: React.FormEvent) => {
@@ -72,22 +122,8 @@ export const VipEscrowIframe: React.FC<VipEscrowIframeProps> = ({
     setQueryError(null);
 
     try {
-      // 1. Log broker_id to public.missions on server.ts
-      try {
-        await fetch('/api/missions/log-broker-access', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            brokerId: brokerId || '896ac12c-7d89-4ac9-a451-8edffee3ed09',
-            missionId: cleanMission,
-            email: cleanEmail
-          })
-        });
-      } catch (logErr) {
-        console.warn('Backend mission logging note:', logErr);
-      }
-
-      // 2. Query Supabase missions table
+      // Query the mission for display only. Ownership is attributed server-side after verified mission login.
+      const
       const { data: mission } = await supabase
         .from('missions')
         .select('*')
@@ -108,7 +144,7 @@ export const VipEscrowIframe: React.FC<VipEscrowIframeProps> = ({
           escrowAccount: 'SKY PARTY LTD Fidelity Bank Escrow Vault (4011612222)',
           timestamp: mission.departure_date || new Date().toISOString(),
           verifiedBy: 'ops@15dwings.com.ng',
-          brokerId: mission.broker_id || brokerId
+          brokerId: mission.broker_id || undefined
         });
       } else {
         // 3. Query flight proposals table
@@ -127,7 +163,7 @@ export const VipEscrowIframe: React.FC<VipEscrowIframeProps> = ({
             escrowAccount: 'SKY PARTY LTD Fidelity Bank Multi-Sig Vault',
             timestamp: new Date().toISOString(),
             verifiedBy: 'ops@15dwings.com.ng',
-            brokerId: brokerId
+            brokerId: undefined
           });
         } else {
           setPaymentStatusResult(null);
@@ -150,8 +186,6 @@ export const VipEscrowIframe: React.FC<VipEscrowIframeProps> = ({
     setCopiedCode(true);
     setTimeout(() => setCopiedCode(false), 2500);
   };
-
-  const portalSrc = 'https://vip.15dwings.com.ng';
 
   return (
     <div className="space-y-6 text-left font-sans">
@@ -395,8 +429,10 @@ export const VipEscrowIframe: React.FC<VipEscrowIframeProps> = ({
           </div>
 
           <iframe
+            ref={iframeRef}
             key={key}
             src={portalSrc}
+            referrerPolicy="origin"
             className="w-full h-[680px] md:h-[820px] border-none bg-slate-950"
             title="15D VIP Settlement Vault Terminal"
             allow="clipboard-write; payment; fullscreen"
@@ -438,7 +474,9 @@ export const VipEscrowIframe: React.FC<VipEscrowIframeProps> = ({
 
               <div className="flex-1 w-full h-full bg-slate-950">
                 <iframe
+                  ref={fullscreenIframeRef}
                   src={portalSrc}
+                  referrerPolicy="origin"
                   className="w-full h-full border-none bg-slate-950"
                   title="15D VIP Settlement Fullscreen Terminal"
                   allow="clipboard-write; payment; fullscreen"
