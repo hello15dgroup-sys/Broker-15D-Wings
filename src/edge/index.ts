@@ -198,6 +198,43 @@ async function handleBrokerTeamManagement(request: Request, env: Env): Promise<R
 
     const body = await request.json() as Record<string, any>;
     const action = String(body?.action || "");
+
+    // An invited employee activates only their own membership after Supabase has
+    // confirmed the invited email. This is not an administrator-controlled shortcut.
+    if (action === "activate_invitation") {
+      const { data: memberships, error: membershipError } = await admin.from("broker_team_members")
+        .select("id, broker_id, is_active, member_status")
+        .eq("auth_user_id", actor.id).limit(2);
+      if (membershipError) throw membershipError;
+      if (!memberships?.length) return respond(404, { success: false, error: "BROKER_INVITATION_NOT_FOUND" });
+      if (memberships.length !== 1) return respond(409, { success: false, error: "BROKER_MEMBERSHIP_SELECTION_REQUIRED" });
+      const member = memberships[0];
+      if (member.member_status === "ACTIVE" && member.is_active) {
+        return respond(200, { success: true, activated: false });
+      }
+      if (member.member_status !== "INVITED" || !actor.email_confirmed_at) {
+        return respond(403, { success: false, error: "BROKER_INVITATION_NOT_VERIFIED" });
+      }
+      const { data: parentBroker, error: parentError } = await admin.from("brokers")
+        .select("id, platform_access_status").eq("id", member.broker_id).maybeSingle();
+      if (parentError) throw parentError;
+      if (!parentBroker || parentBroker.platform_access_status !== "ACTIVE") {
+        return respond(403, { success: false, error: "BROKER_ACCOUNT_SUSPENDED" });
+      }
+      const { error: activateError } = await admin.from("broker_team_members").update({
+        is_active: true, member_status: "ACTIVE", updated_at: new Date().toISOString(),
+      }).eq("id", member.id).eq("auth_user_id", actor.id).eq("member_status", "INVITED");
+      if (activateError) throw activateError;
+      const { error: auditError } = await admin.from("broker_access_audit").insert({
+        broker_id: member.broker_id, actor_auth_user_id: actor.id,
+        subject_auth_user_id: actor.id, team_member_id: member.id,
+        event_type: "BROKER_TEAM_INVITATION_ACCEPTED",
+        event_details: { verified_email: true },
+      });
+      if (auditError) throw auditError;
+      return respond(200, { success: true, activated: true });
+    }
+
     const { data: platformAdmin } = await admin.from("broker_platform_admins")
       .select("auth_user_id").eq("auth_user_id", actor.id).eq("is_active", true).maybeSingle();
     const isPlatformAdmin = Boolean(platformAdmin);
