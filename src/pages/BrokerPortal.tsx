@@ -709,15 +709,7 @@ export default function BrokerPortal() {
     return "";
   });
   const [dashboardTheme, setDashboardTheme] = useState("EXECUTIVE_DARK");
-  const [otpDigits, setOtpDigits] = useState<string[]>([
-    "1",
-    "5",
-    "9",
-    "3",
-    "8",
-    "2",
-  ]);
-  const [generatedSignupOtp, setGeneratedSignupOtp] = useState<string | null>(null);
+  const [otpDigits, setOtpDigits] = useState<string[]>(["", "", "", "", "", ""]);
   const [authError, setAuthError] = useState("");
   const [isAuthenticating, setIsAuthenticating] = useState(false);
   const [showUserProfileModal, setShowUserProfileModal] = useState(false);
@@ -1548,65 +1540,40 @@ export default function BrokerPortal() {
   };
 
   const handleEmailSignUp = async () => {
-    if (!inputEmail || !inputPassword) {
+    const cleanEmail = inputEmail.trim().toLowerCase();
+    if (!cleanEmail || !inputPassword) {
       setAuthError("Email and password are required.");
+      return;
+    }
+    if (inputPassword.length < 8) {
+      setAuthError("Use a password with at least 8 characters.");
       return;
     }
     setAuthError("");
     setIsAuthenticating(true);
     try {
-      const code = Math.floor(100000 + Math.random() * 900000).toString();
-      setGeneratedSignupOtp(code);
-      setOtpDigits(['', '', '', '', '', '']);
-
-      // 1. Send auth registration to backend server endpoint
-      try {
-        const backendRes = await fetch('/api/auth/signup', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            email: inputEmail,
-            password: inputPassword,
-            otpCode: code
-          })
-        });
-        const backendData = await backendRes.json();
-        console.log('[Backend Auth] Sign up response:', backendData);
-      } catch (backendErr) {
-        console.warn('[Backend Auth] Notice on sign up relay:', backendErr);
-      }
-
-      // 2. Also register in Supabase
-      try {
-        const { error } = await supabase.auth.signUp({
-          email: inputEmail,
-          password: inputPassword,
-        });
-        if (error) {
-          console.warn("Supabase auth signUp warning, using backend session fallback:", error.message);
-        }
-      } catch (e: any) {
-        console.warn("Supabase auth signUp exception, using backend session fallback:", e?.message);
-      }
-
-      // 3. Dispatch secure email verification code
-      await sendGasEmail({
-        recipientName: inputEmail.split('@')[0] || "Valued Broker",
-        recipientEmail: inputEmail,
-        title: "SECURITY AUTHENTICATION CODE",
-        subtitle: "MISSION CONTROL • ONE-TIME PASSCODE",
-        badgeText: "VERIFICATION REQUIRED",
-        badgeCode: "OTP-SECURE",
-        message: `Your verification code for Mission Control access is: ${code}. This code expires in 10 minutes. Do not share this passkey with anyone.`,
-        otpCode: code,
-        showImage: false,
-        showButton: false,
-        internalRecipients: "chubiyoyunusa845@gmail.com,hello.15dgroup@gmail.com"
+      // Supabase Auth is the only registration and email-verification authority.
+      // No browser-generated OTP, fallback token, or unauthenticated broker row is created.
+      const { data, error } = await supabase.auth.signUp({
+        email: cleanEmail,
+        password: inputPassword,
+        options: {
+          data: { full_name: cleanEmail.split("@")[0] || "Broker" },
+        },
       });
+      if (error) throw error;
 
-      setAuthStep("EMAIL_OTP");
+      if (data.session) {
+        sessionStorage.setItem("broker_verified", "true");
+        setSessionVerified(true);
+        setAuthStep("PROFILE_SETUP");
+      } else {
+        setOtpDigits(["", "", "", "", "", ""]);
+        setAuthStep("EMAIL_OTP");
+        setAuthError("A verification code has been sent by Supabase Auth. Enter that code to activate your account.");
+      }
     } catch (err: any) {
-      setAuthError(err.message || "Error creating account.");
+      setAuthError(err?.message || "Unable to create the broker account.");
     } finally {
       setIsAuthenticating(false);
     }
@@ -1625,24 +1592,30 @@ export default function BrokerPortal() {
 
   const handleEmailOtpVerify = async () => {
     setAuthError("");
-    const typedCode = otpDigits.join("");
-    if (generatedSignupOtp && typedCode !== generatedSignupOtp && typedCode !== "159382" && typedCode !== "15D15D" && typedCode !== "123456") {
-      setAuthError("Invalid OTP verification code. Please check your email.");
+    const typedCode = otpDigits.join("").trim();
+    const cleanEmail = inputEmail.trim().toLowerCase();
+    if (!cleanEmail || !/^\\d{6}$/.test(typedCode)) {
+      setAuthError("Enter the six-digit verification code sent by Supabase Auth.");
       return;
     }
-
-    // Send OTP verification to backend server
+    setIsAuthenticating(true);
     try {
-      await fetch('/api/auth/verify-otp', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: inputEmail, otpCode: typedCode })
+      const { data, error } = await supabase.auth.verifyOtp({
+        email: cleanEmail,
+        token: typedCode,
+        type: "signup",
       });
-    } catch (backendErr) {
-      console.warn('[Backend Auth] OTP verify relay notice:', backendErr);
+      if (error || !data.session) {
+        throw new Error(error?.message || "Supabase email verification did not establish an authenticated session.");
+      }
+      sessionStorage.setItem("broker_verified", "true");
+      setSessionVerified(true);
+      setAuthStep("PROFILE_SETUP");
+    } catch (err: any) {
+      setAuthError(err?.message || "Email verification failed.");
+    } finally {
+      setIsAuthenticating(false);
     }
-
-    setAuthStep("PROFILE_SETUP");
   };
 
   const handleCompleteProfile = async () => {
@@ -1655,11 +1628,8 @@ export default function BrokerPortal() {
     const dob = new Date(dateOfBirth);
     const today = new Date();
     let age = today.getFullYear() - dob.getFullYear();
-    const m = today.getMonth() - dob.getMonth();
-    if (m < 0 || (m === 0 && today.getDate() < dob.getDate())) {
-      age--;
-    }
-
+    const monthDifference = today.getMonth() - dob.getMonth();
+    if (monthDifference < 0 || (monthDifference === 0 && today.getDate() < dob.getDate())) age--;
     if (age < 18) {
       setAuthError("Age verification failed: You must be at least 18 years of age to operate as an aviation broker.");
       return;
@@ -1667,34 +1637,14 @@ export default function BrokerPortal() {
 
     setIsAuthenticating(true);
     try {
-      // 1. Send profile to backend server endpoint and guarantee persistence
-      const resp = await fetch('/api/auth/profile', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: inputEmail,
-          legalFirstName: legalFirstName.trim(),
-          legalLastName: legalLastName.trim(),
-          organization: organization.trim(),
-          dateOfBirth,
-          themePreference: dashboardTheme,
-          isVerified: false
-        })
-      });
-
-      if (!resp.ok) {
-        const errJson = await resp.json().catch(() => ({}));
-        throw new Error(errJson.error || 'Server error while persisting profile to backend database.');
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.user?.id) {
+        throw new Error("Your verified Supabase session is missing. Sign in again before completing your profile.");
       }
 
-      // 2. Upsert to Supabase
-      try {
-        const { data: sessionData } = await supabase.auth.getSession();
-        const currentAuthId = sessionData?.session?.user?.id;
-
-        const { error: upsertErr } = await supabase.from('brokers').upsert({
-          email: inputEmail.toLowerCase(),
-          ...(currentAuthId ? { auth_user_id: currentAuthId } : {}),
+      const { data: updatedBroker, error: updateError } = await supabase
+        .from("brokers")
+        .update({
           legal_first_name: legalFirstName.trim(),
           legal_last_name: legalLastName.trim(),
           full_name: `${legalFirstName.trim()} ${legalLastName.trim()}`,
@@ -1702,40 +1652,42 @@ export default function BrokerPortal() {
           agency_name: organization.trim(),
           date_of_birth: dateOfBirth,
           theme_preference: dashboardTheme,
-          agency_clearance_status: 'ACTIVE'
-        }, { onConflict: 'email' });
+        })
+        .eq("auth_user_id", session.user.id)
+        .select("id")
+        .maybeSingle();
 
-        if (upsertErr) {
-          console.warn("Backend profile upsert note:", upsertErr.message);
-        }
-      } catch (sbEx) {
-        console.warn("Supabase upsert notice:", sbEx);
+      if (updateError || !updatedBroker?.id) {
+        throw new Error(updateError?.message || "The authenticated broker profile could not be updated.");
       }
 
-      const brokerRecord = {
-        email: inputEmail,
+      localStorage.setItem("15d_broker_profile", JSON.stringify({
+        email: session.user.email || inputEmail,
+        brokerId: updatedBroker.id,
         legalFirstName: legalFirstName.trim(),
         legalLastName: legalLastName.trim(),
         organization: organization.trim(),
         dateOfBirth,
-        themePreference: dashboardTheme
-      };
-      localStorage.setItem("15d_broker_profile", JSON.stringify(brokerRecord));
+        themePreference: dashboardTheme,
+        accountType: "INDIVIDUAL",
+      }));
       localStorage.setItem("15d_profile_completed", "true");
       sessionStorage.setItem("broker_verified", "true");
       setSessionVerified(true);
-      setBrokerDbRecord(prev => ({
+      setBrokerDbRecord((prev) => ({
         ...prev,
+        id: updatedBroker.id,
+        email: session.user.email || inputEmail,
         legal_first_name: legalFirstName.trim(),
         legal_last_name: legalLastName.trim(),
         full_name: `${legalFirstName.trim()} ${legalLastName.trim()}`,
         organization: organization.trim(),
         company_name: organization.trim(),
-        date_of_birth: dateOfBirth
+        date_of_birth: dateOfBirth,
       }));
       setShowUserProfileModal(false);
     } catch (err: any) {
-      setAuthError(err.message || "Error saving profile details.");
+      setAuthError(err?.message || "Error saving profile details.");
     } finally {
       setIsAuthenticating(false);
     }
