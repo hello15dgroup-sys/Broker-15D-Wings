@@ -146,6 +146,251 @@ async function handleBrokerMissionTicket(request: Request, env: Env): Promise<Re
   }
 }
 
+
+async function handleBrokerTeamManagement(request: Request, env: Env): Promise<Response> {
+  const origin = request.headers.get("Origin") || "";
+  const allowedOrigins = (env.BROKER_PORTAL_ORIGINS || "").split(",").map((v) => v.trim()).filter(Boolean);
+  const headers = {
+    "Content-Type": "application/json",
+    "Cache-Control": "no-store",
+    "Vary": "Origin",
+    ...(allowedOrigins.includes(origin) ? { "Access-Control-Allow-Origin": origin } : {}),
+  };
+  const respond = (status: number, payload: Record<string, unknown>) =>
+    new Response(JSON.stringify(payload), { status, headers });
+
+  if (!origin || !allowedOrigins.includes(origin)) {
+    return respond(403, { success: false, error: "BROKER_PORTAL_ORIGIN_DENIED" });
+  }
+  if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
+    return respond(503, { success: false, error: "BROKER_TEAM_SERVICE_NOT_CONFIGURED" });
+  }
+
+  const bearer = (request.headers.get("Authorization") || "").match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
+  if (!bearer) return respond(401, { success: false, error: "BROKER_AUTH_REQUIRED" });
+
+  try {
+    const admin = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const { data: authResult, error: authError } = await admin.auth.getUser(bearer);
+    const actor = authResult?.user;
+    if (authError || !actor?.id || !actor.email_confirmed_at) {
+      return respond(401, { success: false, error: "BROKER_AUTH_INVALID_OR_UNVERIFIED" });
+    }
+
+    const body = await request.json() as Record<string, any>;
+    const action = String(body?.action || "");
+    const { data: platformAdmin } = await admin.from("broker_platform_admins")
+      .select("auth_user_id").eq("auth_user_id", actor.id).eq("is_active", true).maybeSingle();
+    const isPlatformAdmin = Boolean(platformAdmin);
+
+    let broker: any = null;
+    let isOrganisationAdmin = false;
+    const { data: principal, error: principalError } = await admin.from("brokers")
+      .select("id, account_type, platform_access_status, auth_user_id")
+      .eq("auth_user_id", actor.id).maybeSingle();
+    if (principalError) throw principalError;
+
+    if (principal) {
+      broker = principal;
+      isOrganisationAdmin = true;
+    } else {
+      const { data: memberships, error: membershipError } = await admin.from("broker_team_members")
+        .select("id, broker_id, team_admin, is_active, member_status")
+        .eq("auth_user_id", actor.id).limit(2);
+      if (membershipError) throw membershipError;
+      if (memberships?.length === 1) {
+        const membership = memberships[0];
+        if (membership.is_active && membership.member_status === "ACTIVE" && membership.team_admin) {
+          const { data: parentBroker, error: parentError } = await admin.from("brokers")
+            .select("id, account_type, platform_access_status, auth_user_id")
+            .eq("id", membership.broker_id).maybeSingle();
+          if (parentError) throw parentError;
+          broker = parentBroker;
+          isOrganisationAdmin = true;
+        }
+      }
+    }
+
+    if (isPlatformAdmin && body.brokerId) {
+      const { data: selectedBroker, error: selectedError } = await admin.from("brokers")
+        .select("id, account_type, platform_access_status, auth_user_id")
+        .eq("id", String(body.brokerId)).maybeSingle();
+      if (selectedError) throw selectedError;
+      if (!selectedBroker) return respond(404, { success: false, error: "BROKER_NOT_FOUND" });
+      broker = selectedBroker;
+    }
+
+    if (!broker) return respond(403, { success: false, error: "BROKER_ORGANISATION_ADMIN_REQUIRED" });
+    if (!isPlatformAdmin && !isOrganisationAdmin) {
+      return respond(403, { success: false, error: "BROKER_ORGANISATION_ADMIN_REQUIRED" });
+    }
+
+    const brokerId = broker.id as string;
+    const audit = async (eventType: string, subjectUserId?: string | null, memberId?: string | null, details: Record<string, unknown> = {}) => {
+      const { error } = await admin.from("broker_access_audit").insert({
+        broker_id: brokerId,
+        actor_auth_user_id: actor.id,
+        subject_auth_user_id: subjectUserId || null,
+        team_member_id: memberId || null,
+        event_type: eventType,
+        event_details: details,
+      });
+      if (error) throw error;
+    };
+
+    if (action === "list") {
+      const { data, error } = await admin.from("broker_team_members")
+        .select("id, email, full_name, role, team_admin, can_create_missions, is_active, member_status, invited_at, created_at")
+        .eq("broker_id", brokerId).order("created_at", { ascending: true });
+      if (error) throw error;
+      return respond(200, { success: true, brokerId, accountType: broker.account_type, members: data || [] });
+    }
+
+    if (action === "invite") {
+      if (broker.account_type !== "ORGANIZATION") {
+        return respond(409, { success: false, error: "TEAM_MEMBERS_REQUIRE_ORGANISATION_ACCOUNT" });
+      }
+      const email = String(body.email || "").trim().toLowerCase();
+      const fullName = String(body.fullName || "").trim();
+      const allowedRoles = ["LEAD_BROKER", "CHARTER_DISPATCHER", "JUNIOR_BROKER", "COMMISSION_ANALYST"];
+      const role = allowedRoles.includes(String(body.role || "")) ? String(body.role) : "JUNIOR_BROKER";
+      if (!email.includes("@") || fullName.length < 2) {
+        return respond(400, { success: false, error: "VALIDATION_ERROR", message: "A valid employee email and full name are required." });
+      }
+      const { data: existing } = await admin.from("broker_team_members")
+        .select("id").eq("broker_id", brokerId).ilike("email", email).maybeSingle();
+      if (existing) return respond(409, { success: false, error: "TEAM_MEMBER_ALREADY_EXISTS" });
+
+      const { data: inviteResult, error: inviteError } = await admin.auth.admin.inviteUserByEmail(email, {
+        data: { full_name: fullName, broker_invitation: true, broker_id: brokerId },
+      });
+      if (inviteError || !inviteResult?.user?.id) {
+        return respond(409, {
+          success: false,
+          error: "EMPLOYEE_INVITATION_FAILED",
+          message: inviteError?.message || "The invitation could not be issued. The email may already belong to an existing 15D account.",
+        });
+      }
+
+      const { data: member, error: insertError } = await admin.from("broker_team_members").insert({
+        broker_id: brokerId,
+        auth_user_id: inviteResult.user.id,
+        email,
+        full_name: fullName,
+        role,
+        team_admin: body.teamAdmin === true,
+        can_create_missions: body.canCreateMissions === true,
+        is_active: false,
+        member_status: "INVITED",
+        invited_by_auth_user_id: actor.id,
+      }).select("id, email, full_name, role, team_admin, can_create_missions, is_active, member_status, invited_at").single();
+      if (insertError) throw insertError;
+      await audit("BROKER_TEAM_MEMBER_INVITED", inviteResult.user.id, member.id, {
+        role, team_admin: member.team_admin, can_create_missions: member.can_create_missions,
+      });
+      return respond(200, { success: true, member });
+    }
+
+    if (action === "permissions" || action === "revoke" || action === "reactivate") {
+      if (broker.account_type !== "ORGANIZATION" && !isPlatformAdmin) {
+        return respond(409, { success: false, error: "TEAM_MEMBERS_REQUIRE_ORGANISATION_ACCOUNT" });
+      }
+      const memberId = String(body.memberId || "");
+      if (!memberId) return respond(400, { success: false, error: "TEAM_MEMBER_ID_REQUIRED" });
+      const { data: member, error: memberError } = await admin.from("broker_team_members")
+        .select("id, broker_id, auth_user_id, team_admin, can_create_missions, is_active, member_status")
+        .eq("id", memberId).eq("broker_id", brokerId).maybeSingle();
+      if (memberError) throw memberError;
+      if (!member) return respond(404, { success: false, error: "TEAM_MEMBER_NOT_FOUND" });
+
+      if (action === "permissions") {
+        const patch: Record<string, unknown> = {};
+        if (typeof body.teamAdmin === "boolean") patch.team_admin = body.teamAdmin;
+        if (typeof body.canCreateMissions === "boolean") patch.can_create_missions = body.canCreateMissions;
+        if (!Object.keys(patch).length) return respond(400, { success: false, error: "NO_PERMISSION_CHANGES_SUPPLIED" });
+        const { data: updated, error: updateError } = await admin.from("broker_team_members")
+          .update({ ...patch, updated_at: new Date().toISOString() })
+          .eq("id", memberId).eq("broker_id", brokerId)
+          .select("id, email, full_name, role, team_admin, can_create_missions, is_active, member_status").single();
+        if (updateError) throw updateError;
+        await audit("BROKER_TEAM_MEMBER_PERMISSIONS_CHANGED", member.auth_user_id, memberId, patch);
+        return respond(200, { success: true, member: updated });
+      }
+
+      if (action === "revoke") {
+        const { error: updateError } = await admin.from("broker_team_members").update({
+          is_active: false, member_status: "REVOKED",
+          revoked_at: new Date().toISOString(), revoked_by_auth_user_id: actor.id,
+          updated_at: new Date().toISOString(),
+        }).eq("id", memberId).eq("broker_id", brokerId);
+        if (updateError) throw updateError;
+        if (member.auth_user_id) {
+          await admin.auth.admin.signOut(member.auth_user_id, "global").catch(() => undefined);
+        }
+        await audit("BROKER_TEAM_MEMBER_REVOKED", member.auth_user_id, memberId);
+        return respond(200, { success: true });
+      }
+
+      const { error: updateError } = await admin.from("broker_team_members").update({
+        is_active: true, member_status: "ACTIVE", revoked_at: null,
+        revoked_by_auth_user_id: null, updated_at: new Date().toISOString(),
+      }).eq("id", memberId).eq("broker_id", brokerId);
+      if (updateError) throw updateError;
+      await audit("BROKER_TEAM_MEMBER_REACTIVATED", member.auth_user_id, memberId);
+      return respond(200, { success: true });
+    }
+
+    if (action === "set_account_type") {
+      if (!isPlatformAdmin) return respond(403, { success: false, error: "15D_PLATFORM_ADMIN_REQUIRED" });
+      const accountType = String(body.accountType || "");
+      if (!["INDIVIDUAL", "ORGANIZATION"].includes(accountType)) {
+        return respond(400, { success: false, error: "INVALID_BROKER_ACCOUNT_TYPE" });
+      }
+      if (accountType === "INDIVIDUAL") {
+        const { count, error: countError } = await admin.from("broker_team_members")
+          .select("id", { count: "exact", head: true })
+          .eq("broker_id", brokerId).eq("is_active", true);
+        if (countError) throw countError;
+        if ((count || 0) > 0) return respond(409, { success: false, error: "ACTIVE_TEAM_MEMBERS_PREVENT_INDIVIDUAL_CONVERSION" });
+      }
+      const { error } = await admin.from("brokers").update({ account_type: accountType }).eq("id", brokerId);
+      if (error) throw error;
+      await audit("BROKER_ACCOUNT_TYPE_CHANGED", broker.auth_user_id, null, { account_type: accountType });
+      return respond(200, { success: true, accountType });
+    }
+
+    if (action === "suspend" || action === "reinstate") {
+      if (!isPlatformAdmin) return respond(403, { success: false, error: "15D_PLATFORM_ADMIN_REQUIRED" });
+      const status = action === "suspend" ? "SUSPENDED" : "ACTIVE";
+      const { error } = await admin.from("brokers").update({
+        platform_access_status: status,
+        platform_status_changed_at: new Date().toISOString(),
+        platform_status_changed_by: actor.id,
+      }).eq("id", brokerId);
+      if (error) throw error;
+
+      if (action === "suspend") {
+        const authIds = new Set<string>();
+        if (broker.auth_user_id) authIds.add(broker.auth_user_id);
+        const { data: members } = await admin.from("broker_team_members")
+          .select("auth_user_id").eq("broker_id", brokerId).not("auth_user_id", "is", null);
+        for (const row of members || []) if (row.auth_user_id) authIds.add(row.auth_user_id);
+        for (const authId of authIds) {
+          await admin.auth.admin.signOut(authId, "global").catch(() => undefined);
+        }
+      }
+      await audit(action === "suspend" ? "BROKER_PLATFORM_SUSPENDED" : "BROKER_PLATFORM_REINSTATED", broker.auth_user_id, null, { status });
+      return respond(200, { success: true, platformAccessStatus: status });
+    }
+
+    return respond(400, { success: false, error: "UNKNOWN_BROKER_TEAM_ACTION" });
+  } catch (error: any) {
+    return respond(500, { success: false, error: "BROKER_TEAM_OPERATION_FAILED" });
+  }
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -162,6 +407,10 @@ export default {
 
     if (url.pathname === "/api/broker/mission-ticket" && request.method === "POST") {
       return handleBrokerMissionTicket(request, env);
+    }
+
+    if (url.pathname === "/api/broker/team" && request.method === "POST") {
+      return handleBrokerTeamManagement(request, env);
     }
 
     // Chat API router -> ChatDO
