@@ -343,9 +343,6 @@ async function handleBrokerTeamManagement(request: Request, env: Env): Promise<R
           updated_at: new Date().toISOString(),
         }).eq("id", memberId).eq("broker_id", brokerId);
         if (updateError) throw updateError;
-        if (member.auth_user_id) {
-          await admin.auth.admin.signOut(member.auth_user_id, "global").catch(() => undefined);
-        }
         await audit("BROKER_TEAM_MEMBER_REVOKED", member.auth_user_id, memberId);
         return respond(200, { success: true });
       }
@@ -388,16 +385,9 @@ async function handleBrokerTeamManagement(request: Request, env: Env): Promise<R
       }).eq("id", brokerId);
       if (error) throw error;
 
-      if (action === "suspend") {
-        const authIds = new Set<string>();
-        if (broker.auth_user_id) authIds.add(broker.auth_user_id);
-        const { data: members } = await admin.from("broker_team_members")
-          .select("auth_user_id").eq("broker_id", brokerId).not("auth_user_id", "is", null);
-        for (const row of members || []) if (row.auth_user_id) authIds.add(row.auth_user_id);
-        for (const authId of authIds) {
-          await admin.auth.admin.signOut(authId, "global").catch(() => undefined);
-        }
-      }
+      // Existing Supabase JWTs cannot be forcibly invalidated by user ID alone.
+      // Platform status is checked on every sensitive server action, so suspended
+      // accounts lose broker capabilities immediately while their JWTs expire normally.
       await audit(action === "suspend" ? "BROKER_PLATFORM_SUSPENDED" : "BROKER_PLATFORM_REINSTATED", broker.auth_user_id, null, { status });
       return respond(200, { success: true, platformAccessStatus: status });
     }
