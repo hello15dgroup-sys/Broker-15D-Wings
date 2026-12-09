@@ -621,6 +621,8 @@ export default function BrokerPortal() {
     full_name?: string;
     organization?: string;
     date_of_birth?: string;
+    account_type?: string;
+    platform_access_status?: string;
   }>(() => {
     try {
       const stored = localStorage.getItem("15d_broker_profile");
@@ -731,51 +733,85 @@ export default function BrokerPortal() {
       const authId = session.user.id;
       const email = session.user.email || "";
 
-      // 1. Try fetching broker by auth_user_id
+      // Resolve the human login identity first. An employee inherits the parent
+      // broker organisation; their email must never be used to claim a broker row.
       let { data: broker } = await supabase
         .from("brokers")
         .select("*")
         .eq("auth_user_id", authId)
         .maybeSingle();
 
-      if (!broker && email) {
-        // 2. Try fetching by email
-        const { data: brokerByEmail } = await supabase
-          .from("brokers")
-          .select("*")
-          .eq("email", email.toLowerCase())
-          .maybeSingle();
-
-        if (brokerByEmail) {
-          // Link auth_user_id
-          await supabase
-            .from("brokers")
-            .update({ auth_user_id: authId })
-            .eq("id", brokerByEmail.id);
-          broker = brokerByEmail;
-        } else {
-          // 3. Automatically create/upsert broker record so user is never locked out or missing in db
-          const defaultName = session.user.user_metadata?.full_name || email.split("@")[0] || "Executive Broker";
-          const firstName = defaultName.split(" ")[0] || "Executive";
-          const lastName = defaultName.split(" ").slice(1).join(" ") || "Broker";
-
-          const { data: newBroker } = await supabase
-            .from("brokers")
-            .upsert({
-              auth_user_id: authId,
-              email: email.toLowerCase(),
-              full_name: defaultName,
-              company_name: "15D Wings for Brokers",
-              agency_name: "15D Wings for Brokers",
-              organization: "15D Wings for Brokers",
-              legal_first_name: firstName,
-              legal_last_name: lastName,
-              agency_clearance_status: "ACTIVE"
-            }, { onConflict: "email" })
-            .select()
-            .single();
-          broker = newBroker;
+      let teamMembership: any = null;
+      if (!broker) {
+        const { data: memberships, error: membershipError } = await supabase
+          .from("broker_team_members")
+          .select("id, broker_id, is_active, member_status, team_admin, can_create_missions")
+          .eq("auth_user_id", authId)
+          .limit(2);
+        if (membershipError) throw membershipError;
+        if (memberships && memberships.length > 1) {
+          setSessionVerified(false);
+          sessionStorage.removeItem("broker_verified");
+          await supabase.auth.signOut();
+          setAuthError("This login is linked to more than one broker organisation. Contact 15D Operations to resolve the account assignment.");
+          return;
         }
+        if (memberships?.length === 1) {
+          teamMembership = memberships[0];
+          if (
+            teamMembership.member_status === "REVOKED" ||
+            teamMembership.member_status === "SUSPENDED" ||
+            (!teamMembership.is_active && teamMembership.member_status !== "INVITED")
+          ) {
+            setSessionVerified(false);
+            sessionStorage.removeItem("broker_verified");
+            await supabase.auth.signOut();
+            setAuthError("Your broker organisation access is inactive. Contact your organisation administrator.");
+            return;
+          }
+
+          const { data: parentBroker, error: parentError } = await supabase
+            .from("brokers")
+            .select("*")
+            .eq("id", teamMembership.broker_id)
+            .maybeSingle();
+          if (parentError || !parentBroker || parentBroker.platform_access_status !== "ACTIVE") {
+            setSessionVerified(false);
+            sessionStorage.removeItem("broker_verified");
+            await supabase.auth.signOut();
+            setAuthError("The broker organisation is unavailable or suspended by 15D.");
+            return;
+          }
+          broker = parentBroker;
+        }
+      }
+
+      if (!broker && !teamMembership && email) {
+        // A genuinely new, authenticated user receives an individual broker profile.
+        // Existing broker rows are never claimed by matching email alone.
+        const defaultName = session.user.user_metadata?.full_name || email.split("@")[0] || "Executive Broker";
+        const firstName = defaultName.split(" ")[0] || "Executive";
+        const lastName = defaultName.split(" ").slice(1).join(" ") || "Broker";
+        const { data: newBroker, error: createError } = await supabase
+          .from("brokers")
+          .insert({
+            auth_user_id: authId,
+            email: email.toLowerCase(),
+            full_name: defaultName,
+            company_name: "15D Wings for Brokers",
+            agency_name: "15D Wings for Brokers",
+            organization: "15D Wings for Brokers",
+            legal_first_name: firstName,
+            legal_last_name: lastName,
+            agency_clearance_status: "ACTIVE",
+            account_type: "INDIVIDUAL",
+          })
+          .select()
+          .single();
+        if (createError && !String(createError.message || "").toLowerCase().includes("duplicate")) {
+          console.warn("[Broker Identity] Profile creation failed:", createError.message);
+        }
+        broker = newBroker;
       }
 
       if (broker) {
@@ -788,38 +824,39 @@ export default function BrokerPortal() {
           legal_first_name: broker.legal_first_name,
           legal_last_name: broker.legal_last_name,
           organization: broker.organization,
-          date_of_birth: broker.date_of_birth
+          date_of_birth: broker.date_of_birth,
+          account_type: broker.account_type || "INDIVIDUAL",
+          platform_access_status: broker.platform_access_status || "ACTIVE"
         });
         if (broker.legal_first_name) setLegalFirstName(broker.legal_first_name);
         if (broker.legal_last_name) setLegalLastName(broker.legal_last_name);
         if (broker.date_of_birth) setDateOfBirth(broker.date_of_birth);
         if (broker.organization) setOrganization(broker.organization);
 
-        // Also sync profile fields from backend store (disk & PostgreSQL)
-        try {
-          const beRes = await fetch(`/api/auth/profile?email=${encodeURIComponent(email)}`);
-          if (beRes.ok) {
-            const beData = await beRes.json();
-            if (beData?.profile) {
-              const p = beData.profile;
-              if (p.legalFirstName) setLegalFirstName(p.legalFirstName);
-              if (p.legalLastName) setLegalLastName(p.legalLastName);
-              if (p.organization) setOrganization(p.organization);
-              if (p.dateOfBirth) setDateOfBirth(p.dateOfBirth);
-              localStorage.setItem("15d_broker_profile", JSON.stringify({
-                email,
-                legalFirstName: p.legalFirstName || broker.legal_first_name || '',
-                legalLastName: p.legalLastName || broker.legal_last_name || '',
-                organization: p.organization || broker.organization || '15D Wings for Brokers',
-                dateOfBirth: p.dateOfBirth || broker.date_of_birth || '',
-                isVerified: Boolean(broker.is_verified)
-              }));
-              if (p.legalFirstName && p.dateOfBirth) {
-                localStorage.setItem("15d_profile_completed", "true");
-              }
+        // Persist only display hints locally; authorisation always comes from Supabase.
+        localStorage.setItem("15d_broker_profile", JSON.stringify({
+          email,
+          brokerId: broker.id,
+          legalFirstName: broker.legal_first_name || "",
+          legalLastName: broker.legal_last_name || "",
+          organization: broker.organization || broker.company_name || "",
+          dateOfBirth: broker.date_of_birth || "",
+          isVerified: Boolean(broker.is_verified),
+          accountType: broker.account_type || "INDIVIDUAL",
+          isTeamMember: Boolean(teamMembership),
+        }));
+        if (!teamMembership) {
+          try {
+            const beRes = await fetch(`/api/auth/profile?email=${encodeURIComponent(email)}`);
+            if (beRes.ok) {
+              const beData = await beRes.json();
+              if (beData?.profile?.legalFirstName) setLegalFirstName(beData.profile.legalFirstName);
+              if (beData?.profile?.legalLastName) setLegalLastName(beData.profile.legalLastName);
+              if (beData?.profile?.organization) setOrganization(beData.profile.organization);
+              if (beData?.profile?.dateOfBirth) setDateOfBirth(beData.profile.dateOfBirth);
             }
-          }
-        } catch (e) {}
+          } catch {}
+        }
 
         // Only show modal if legal_first_name is missing or placeholder AND not previously completed
         const profileCompleted = localStorage.getItem("15d_profile_completed");
@@ -1487,60 +1524,8 @@ export default function BrokerPortal() {
     setAuthError("");
     setIsAuthenticating(true);
     try {
-      // 1. Send auth credentials to backend server endpoint FIRST
-      const backendRes = await fetch('/api/auth/signin', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: inputEmail, password: inputPassword })
-      });
-
-      const contentType = backendRes.headers.get("content-type");
-      if (!contentType || !contentType.includes("application/json")) {
-        throw new Error("Access Denied: Unrecognized email credentials or unauthorized access.");
-      }
-
-      const backendData = await backendRes.json();
-      
-      if (!backendRes.ok || !backendData?.success) {
-        throw new Error(backendData?.error || "Access Denied: Unrecognized email credentials cannot access Mission Control.");
-      }
-
-      if (backendData?.user) {
-        if (backendData.user.legalFirstName) setLegalFirstName(backendData.user.legalFirstName);
-        if (backendData.user.legalLastName) setLegalLastName(backendData.user.legalLastName);
-        if (backendData.user.organization) setOrganization(backendData.user.organization);
-        if (backendData.user.dateOfBirth) setDateOfBirth(backendData.user.dateOfBirth);
-
-        const profileData = {
-          email: inputEmail,
-          brokerId: backendData.brokerId || '',
-          referralCode: backendData.referralCode || '',
-          legalFirstName: backendData.user.legalFirstName || '',
-          legalLastName: backendData.user.legalLastName || '',
-          organization: backendData.user.organization || '',
-          dateOfBirth: backendData.user.dateOfBirth || '',
-          isVerified: Boolean(backendData.user.isVerified),
-          kycVerified: Boolean(backendData.user.kycVerified)
-        };
-        localStorage.setItem("15d_broker_profile", JSON.stringify(profileData));
-        if (backendData.user.legalFirstName && backendData.user.dateOfBirth) {
-          localStorage.setItem("15d_profile_completed", "true");
-        }
-        if (backendData.brokerId) {
-          setBrokerDbRecord({
-            id: backendData.brokerId,
-            referral_code: backendData.referralCode,
-            email: inputEmail,
-            is_verified: Boolean(backendData.user.isVerified),
-            legal_first_name: backendData.user.legalFirstName,
-            legal_last_name: backendData.user.legalLastName,
-            organization: backendData.user.organization,
-            date_of_birth: backendData.user.dateOfBirth
-          });
-        }
-      }
-
-      // 2. Authenticate strictly through Supabase
+      // Supabase Auth is the sole credential authority. The broker record is resolved
+      // from the verified auth user ID by syncBrokerSession after sign-in.
       const { data: supaData, error } = await supabase.auth.signInWithPassword({
         email: inputEmail,
         password: inputPassword,
@@ -1555,11 +1540,6 @@ export default function BrokerPortal() {
       } catch {}
       setSessionVerified(true);
 
-      // Check if user has profile completed; if not, trigger profile modal
-      const existingProfile = localStorage.getItem("15d_broker_profile");
-      if (!existingProfile) {
-        setShowUserProfileModal(true);
-      }
     } catch (err: any) {
       setAuthError(err.message || "Access Denied: Unauthorized executive credential.");
     } finally {
