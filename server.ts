@@ -1,4 +1,5 @@
 import express from 'express';
+import { createHash, randomBytes } from 'node:crypto';
 import path from 'path';
 import fs from 'fs';
 import { createServer as createViteServer } from 'vite';
@@ -146,6 +147,94 @@ async function startServer() {
   });
 
   app.use(express.json());
+
+  app.post('/api/broker/mission-ticket', async (req, res) => {
+    const origin = String(req.headers.origin || '');
+    const allowedOrigins = (process.env.BROKER_PORTAL_ORIGINS || '').split(',').map(v => v.trim()).filter(Boolean);
+    const respond = (status: number, payload: Record<string, unknown>) =>
+      res.status(status).set('Cache-Control', 'no-store').json(payload);
+    if (!origin || !allowedOrigins.includes(origin)) {
+      return respond(403, { success: false, error: 'BROKER_PORTAL_ORIGIN_DENIED' });
+    }
+    if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
+      return respond(503, { success: false, error: 'BROKER_MISSION_BRIDGE_NOT_CONFIGURED' });
+    }
+    const bearer = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+    if (!bearer) return respond(401, { success: false, error: 'BROKER_AUTH_REQUIRED' });
+    try {
+      const { data: authResult, error: authError } = await supabaseAdmin.auth.getUser(bearer);
+      const user = authResult?.user;
+      if (authError || !user?.id || !user.email_confirmed_at) {
+        return respond(401, { success: false, error: 'BROKER_AUTH_INVALID_OR_UNVERIFIED' });
+      }
+
+      let brokerId: string | null = null;
+      let teamMemberId: string | null = null;
+      let canCreateMissions = false;
+      const { data: principal, error: principalError } = await supabaseAdmin
+        .from('brokers').select('id, platform_access_status')
+        .eq('auth_user_id', user.id).maybeSingle();
+      if (principalError) throw principalError;
+
+      if (principal) {
+        if (principal.platform_access_status !== 'ACTIVE') {
+          return respond(403, { success: false, error: 'BROKER_ACCOUNT_SUSPENDED' });
+        }
+        brokerId = principal.id;
+        canCreateMissions = true;
+      } else {
+        const { data: members, error: memberError } = await supabaseAdmin
+          .from('broker_team_members').select('id, broker_id, is_active, member_status, can_create_missions')
+          .eq('auth_user_id', user.id).limit(2);
+        if (memberError) throw memberError;
+        if (!members || members.length !== 1) {
+          return respond(403, { success: false, error: members?.length ? 'BROKER_MEMBERSHIP_SELECTION_REQUIRED' : 'BROKER_TEAM_MEMBERSHIP_INACTIVE' });
+        }
+        const member = members[0];
+        if (!member.is_active || member.member_status !== 'ACTIVE') {
+          return respond(403, { success: false, error: 'BROKER_TEAM_MEMBERSHIP_INACTIVE' });
+        }
+        const { data: broker, error: brokerError } = await supabaseAdmin
+          .from('brokers').select('id, platform_access_status').eq('id', member.broker_id).maybeSingle();
+        if (brokerError) throw brokerError;
+        if (!broker || broker.platform_access_status !== 'ACTIVE') {
+          return respond(403, { success: false, error: 'BROKER_ACCOUNT_SUSPENDED' });
+        }
+        brokerId = broker.id;
+        teamMemberId = member.id;
+        canCreateMissions = member.can_create_missions === true;
+      }
+
+      if (!brokerId || !canCreateMissions) {
+        return respond(403, { success: false, error: 'BROKER_MISSION_CREATION_NOT_AUTHORIZED' });
+      }
+
+      const ticket = randomBytes(32).toString('hex');
+      const tokenHash = createHash('sha256').update(ticket, 'utf8').digest('hex');
+      const expiresAt = new Date(Date.now() + 60_000).toISOString();
+      const vipOrigin = process.env.VIP_APP_ORIGIN || 'https://vip.15dwings.com.ng';
+      const { error: insertError } = await supabaseAdmin.from('broker_mission_launch_tickets').insert({
+        token_hash: tokenHash, broker_id: brokerId, auth_user_id: user.id,
+        team_member_id: teamMemberId, audience: 'vip-client-mission',
+        origin: vipOrigin, expires_at: expiresAt
+      });
+      if (insertError) throw insertError;
+      const { error: auditError } = await supabaseAdmin.from('broker_access_audit').insert({
+        broker_id: brokerId, actor_auth_user_id: user.id, subject_auth_user_id: user.id,
+        team_member_id: teamMemberId, event_type: 'BROKER_MISSION_LAUNCH_TICKET_ISSUED',
+        event_details: { audience: 'vip-client-mission', expires_at: expiresAt }
+      });
+      if (auditError) {
+        await supabaseAdmin.from('broker_mission_launch_tickets').update({ revoked_at: new Date().toISOString() }).eq('token_hash', tokenHash);
+        throw auditError;
+      }
+      return respond(200, { success: true, ticket, expires_at: expiresAt });
+    } catch (error: any) {
+      console.error('[Broker Mission Ticket] Issue failed:', error?.message || error);
+      return respond(500, { success: false, error: 'BROKER_MISSION_TICKET_ISSUE_FAILED' });
+    }
+  });
+
 
   // Lightweight CORS proxy route for Open Graph Image
   app.get('/og-image.png', async (req, res) => {
@@ -754,40 +843,13 @@ async function startServer() {
     }
   });
 
-  // 7. Mission Broker ID Logging Endpoint (Logs broker_id against public.missions in database)
-  app.post('/api/missions/log-broker-access', async (req, res) => {
-    try {
-      const { brokerId, missionId, email } = req.body;
-      if (!missionId) {
-        return res.status(400).json({ success: false, error: 'Mission Access Code required.' });
-      }
-
-      console.log(`[Mission Access Log] Logging Broker ID ${brokerId || '896ac12c-7d89-4ac9-a451-8edffee3ed09'} for Mission ${missionId} (${email || 'client'})`);
-
-      if (brokerId) {
-        try {
-          await supabaseAdmin
-            .from('missions')
-            .update({
-              broker_id: brokerId,
-              updated_at: new Date().toISOString()
-            })
-            .eq('id', missionId);
-        } catch (dbErr: any) {
-          console.warn('[Mission Log DB Note]:', dbErr?.message);
-        }
-      }
-
-      return res.status(200).json({
-        success: true,
-        message: 'Broker activity logged against mission in database.',
-        missionId,
-        brokerId
-      });
-    } catch (err: any) {
-      console.error('[Mission Access Log Error]:', err);
-      return res.status(500).json({ success: false, error: err.message });
-    }
+  // Legacy browser-supplied broker ownership endpoint is intentionally disabled.
+  app.post('/api/missions/log-broker-access', (_req, res) => {
+    return res.status(410).json({
+      success: false,
+      error: 'DEPRECATED_UNSAFE_BROKER_ATTRIBUTION',
+      message: 'Mission attribution now requires the verified broker iframe session.',
+    });
   });
 
 
