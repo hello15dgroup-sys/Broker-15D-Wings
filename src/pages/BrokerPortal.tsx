@@ -604,10 +604,7 @@ const countriesList = [
 export default function BrokerPortal() {
   const [searchParams, setSearchParams] = useSearchParams();
   const missionId = searchParams.get("missionId");
-  const [sessionVerified, setSessionVerified] = useState(
-    searchParams.get("verified") === "true" ||
-      sessionStorage.getItem("broker_verified") === "true",
-  );
+  const [sessionVerified, setSessionVerified] = useState(false);
   const [hasVerifiedOperator, setHasVerifiedOperator] = useState(false);
   const [brokerDbRecord, setBrokerDbRecord] = useState<{
     id: string;
@@ -716,11 +713,10 @@ export default function BrokerPortal() {
 
   useEffect(() => {
     async function syncBrokerSession(session: any) {
-      if (!session) return;
-      setSessionVerified(true);
-      try {
-        sessionStorage.setItem("broker_verified", "true");
-      } catch {}
+      if (!session) {
+        setSessionVerified(false);
+        return;
+      }
 
       const authId = session.user.id;
       const email = session.user.email || "";
@@ -807,6 +803,7 @@ export default function BrokerPortal() {
       }
 
       if (broker) {
+        setSessionVerified(true);
         setBrokerDbRecord({
           id: broker.id,
           referral_code: broker.referral_code,
@@ -842,6 +839,10 @@ export default function BrokerPortal() {
         if ((!broker.legal_first_name || broker.legal_first_name === "Executive") && !profileCompleted) {
           setShowUserProfileModal(true);
         }
+      } else {
+        setSessionVerified(false);
+        await supabase.auth.signOut();
+        setAuthError("This authenticated user is not linked to an active 15D broker account or organisation team.");
       }
     }
 
@@ -856,9 +857,6 @@ export default function BrokerPortal() {
         syncBrokerSession(session);
       } else {
         setSessionVerified(false);
-        try {
-          sessionStorage.removeItem("broker_verified");
-        } catch {}
       }
     });
 
@@ -1583,8 +1581,6 @@ export default function BrokerPortal() {
       if (error || !data.session) {
         throw new Error(error?.message || "Supabase email verification did not establish an authenticated session.");
       }
-      sessionStorage.setItem("broker_verified", "true");
-      setSessionVerified(true);
       setAuthStep("PROFILE_SETUP");
     } catch (err: any) {
       setAuthError(err?.message || "Email verification failed.");
@@ -1647,8 +1643,6 @@ export default function BrokerPortal() {
         accountType: "INDIVIDUAL",
       }));
       localStorage.setItem("15d_profile_completed", "true");
-      sessionStorage.setItem("broker_verified", "true");
-      setSessionVerified(true);
       setBrokerDbRecord((prev) => ({
         ...prev,
         id: updatedBroker.id,
@@ -3150,7 +3144,6 @@ export default function BrokerPortal() {
                   <button
                     onClick={async () => {
                       await supabase.auth.signOut();
-                      sessionStorage.removeItem("broker_verified");
                       setSessionVerified(false);
                       showToast(
                         "Signed out successfully. Returning to login portal.",
