@@ -60,6 +60,7 @@ import { FeatureTourModal } from "./FeatureTourModal";
 import { PremiumMailStudio } from "./PremiumMailStudio";
 import { MissionSettlementPanel } from "./MissionSettlementPanel";
 import { BrokerKycHub } from "./BrokerKycHub";
+import BrokerTeamManagement from "./BrokerTeamManagement";
 
 /* Types for CRM Core */
 export interface ClientProfile {
@@ -1598,85 +1599,9 @@ export const BrokerCRMWorkspace: React.FC<BrokerCRMWorkspaceProps> = ({
           </div>
         ))}
 
-      {/* SUB-TAB 8: TEAM ACCOUNTS */}
+      {/* SUB-TAB 8: LIVE BROKER TEAM & MISSION PERMISSIONS */}
       {activeSubTab === "team" && (
-        <div className="p-6 rounded-2xl border border-slate-200 bg-white space-y-4">
-          <div className="pb-4 border-b border-slate-100 flex flex-col sm:flex-row justify-between sm:items-center gap-3">
-            <div>
-              <h3 className="text-base font-semibold text-slate-900">
-                Brokerage Team & Sub-Accounts
-              </h3>
-              <p className="text-xs text-slate-600">
-                Manage junior brokers, assigned deals, and commission split
-                ratios.
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                className="px-4 py-2 bg-purple-600 text-white rounded-xl text-xs transition-colors shadow-2xs flex items-center gap-2 cursor-pointer hover:bg-purple-700"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span className="font-sync uppercase tracking-[0.2em] font-normal text-[9px]">Add Team Member</span>
-              </button>
-            </div>
-          </div>
-
-          {INITIAL_TEAM_MEMBERS.length === 0 ? (
-            <div className="p-8 text-center bg-purple-50/40 rounded-xl border border-dashed border-purple-200 space-y-2">
-              <Briefcase className="w-8 h-8 text-purple-600 mx-auto" />
-              <p className="text-xs font-semibold text-slate-900">
-                No Broker Team Members Found
-              </p>
-              <p className="text-[11px] text-slate-500 max-w-md mx-auto leading-relaxed">
-                Add junior brokers or team members to divide deals, track performance, and customize commission split ratios securely.
-              </p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {INITIAL_TEAM_MEMBERS.map((member) => (
-                <div
-                  key={member.id}
-                  className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-3 text-left"
-                >
-                  <div className="flex justify-between items-start">
-                    <div>
-                      <h4 className="text-sm font-semibold text-slate-900">
-                        {member.fullName}
-                      </h4>
-                      <span className="text-xs text-purple-700 font-medium">
-                        {member.role}
-                      </span>
-                    </div>
-                    <span className="px-2 py-0.5 rounded bg-purple-100 text-purple-900 text-xs font-medium">
-                      {member.commissionSplitPercent}% Split
-                    </span>
-                  </div>
-
-                  <div className="space-y-1.5 text-xs text-slate-600 pt-2 border-t border-slate-200">
-                    <div className="flex justify-between">
-                      <span>Email:</span>
-                      <span className="text-slate-900 font-medium">
-                        {member.email}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>Active Deals:</span>
-                      <span className="text-slate-900 font-semibold">
-                        {member.assignedDealsCount}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>Closed Volume:</span>
-                      <span className="text-slate-900 font-semibold">
-                        {formatCurrency(member.closedVolumeUsd, "USD")}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+        <BrokerTeamManagement brokerId={brokerId} />
       )}
 
       {/* SUB-TAB: PREMIUM MAIL STUDIO */}
