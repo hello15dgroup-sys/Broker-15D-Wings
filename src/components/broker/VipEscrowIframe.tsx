@@ -106,7 +106,7 @@ export const VipEscrowIframe: React.FC<VipEscrowIframeProps> = ({
   }, []);
 
 
-  // Queries backend database (Supabase + server.ts) to populate sensitive fields and log broker ID
+  // Queries mission status for display only; this component cannot assign mission ownership.
   const handleGeneratePaymentStatus = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const cleanMission = missionIdInput.trim();
@@ -123,7 +123,6 @@ export const VipEscrowIframe: React.FC<VipEscrowIframeProps> = ({
 
     try {
       // Query the mission for display only. Ownership is attributed server-side after verified mission login.
-      const
       const { data: mission } = await supabase
         .from('missions')
         .select('*')
