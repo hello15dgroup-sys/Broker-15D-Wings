@@ -444,84 +444,15 @@ export default {
       return handleCommsAPI(request, env);
     }
 
-    // Edge Auth API
-    if (url.pathname === "/api/auth/signup" && request.method === "POST") {
-      try {
-        const body = await request.json() as any;
-        const email = (body?.email || "").toLowerCase().trim();
-        return new Response(JSON.stringify({
-          success: true,
-          message: "Account registered on edge cluster.",
-          email,
-          requiresOtp: true
-        }), {
-          status: 200,
-          headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
-        });
-      } catch (err: any) {
-        return new Response(JSON.stringify({ success: false, error: err.message }), { status: 400 });
-      }
-    }
-
-    if (url.pathname === "/api/auth/signin" && request.method === "POST") {
-      try {
-        const body = await request.json() as any;
-        const email = (body?.email || "").toLowerCase().trim();
-        return new Response(JSON.stringify({
-          success: true,
-          message: "Signed in on edge cluster.",
-          user: { email },
-          token: `edge_tok_${Date.now()}`
-        }), {
-          status: 200,
-          headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
-        });
-      } catch (err: any) {
-        return new Response(JSON.stringify({ success: false, error: err.message }), { status: 400 });
-      }
-    }
-
-    if (url.pathname === "/api/auth/verify-otp" && request.method === "POST") {
+    // Legacy backend auth/profile stubs are disabled. Supabase Auth is authoritative.
+    if (url.pathname.startsWith("/api/auth/") || url.pathname === "/api/brokers/active") {
       return new Response(JSON.stringify({
-        success: true,
-        verified: true,
-        message: "OTP confirmed on edge cluster."
+        success: false,
+        error: "LEGACY_AUTH_ENDPOINT_DISABLED",
+        message: "Use verified Supabase Auth and broker identity resolution.",
       }), {
-        status: 200,
-        headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
-      });
-    }
-
-    if (url.pathname === "/api/auth/profile" && request.method === "POST") {
-      try {
-        const body = await request.json() as any;
-        return new Response(JSON.stringify({
-          success: true,
-          message: "Profile updated on edge cluster.",
-          profile: body
-        }), {
-          status: 200,
-          headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
-        });
-      } catch (err: any) {
-        return new Response(JSON.stringify({ success: false, error: err.message }), { status: 400 });
-      }
-    }
-
-    if (url.pathname === "/api/auth/profile" && request.method === "GET") {
-      const email = (url.searchParams.get("email") || "hello.15dgroup@gmail.com").toLowerCase().trim();
-      return new Response(JSON.stringify({
-        success: true,
-        profile: {
-          email,
-          legalFirstName: "15D Group",
-          legalLastName: "Principal",
-          organization: "15D Wings for Brokers",
-          isVerified: true
-        }
-      }), {
-        status: 200,
-        headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
+        status: 410,
+        headers: { "Content-Type": "application/json", "Cache-Control": "no-store" }
       });
     }
 
