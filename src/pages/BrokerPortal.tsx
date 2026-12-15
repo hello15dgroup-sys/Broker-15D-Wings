@@ -727,7 +727,7 @@ export default function BrokerPortal() {
       let teamMembership: any = null;
       const { data: memberships, error: membershipError } = await supabase
         .from("broker_team_members")
-        .select("id, broker_id, is_active, member_status, team_admin, can_create_missions")
+        .select("id, broker_id, email, full_name, role, is_active, member_status, team_admin, can_create_missions")
         .eq("auth_user_id", authId)
         .limit(2);
       if (membershipError) throw membershipError;
@@ -843,7 +843,11 @@ export default function BrokerPortal() {
           id: broker.id,
           referral_code: broker.referral_code,
           company_name: broker.company_name || broker.organization,
-          email: broker.email,
+          email: teamMembership?.email || email || broker.email,
+          team_member_id: teamMembership?.id || null,
+          team_role: teamMembership?.role || null,
+          team_admin: teamMembership?.team_admin === true,
+          can_create_missions: teamMembership?.can_create_missions === true,
           is_verified: broker.is_verified,
           legal_first_name: broker.legal_first_name,
           legal_last_name: broker.legal_last_name,
