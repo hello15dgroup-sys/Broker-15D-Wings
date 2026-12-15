@@ -1580,6 +1580,51 @@ export default function BrokerPortal() {
     }
   };
 
+  const handleSetTeamPassword = async () => {
+    setAuthError("");
+    if (teamPassword.length < 12 || teamPassword.length > 128 || /\\s/.test(teamPassword)) {
+      setAuthError("Use a password of 12–128 characters without spaces.");
+      return;
+    }
+    if (teamPassword !== teamPasswordConfirm) {
+      setAuthError("The password confirmation does not match.");
+      return;
+    }
+
+    setIsAuthenticating(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) {
+        throw new Error("Your verified invitation session has expired. Open the latest invitation email again.");
+      }
+
+      const response = await fetch("/api/broker/team", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        cache: "no-store",
+        body: JSON.stringify({ action: "set_password", password: teamPassword }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload?.success) {
+        throw new Error(payload?.message || payload?.error || "Your private password could not be established.");
+      }
+
+      setTeamPassword("");
+      setTeamPasswordConfirm("");
+      setInputPassword("");
+      await supabase.auth.signOut();
+      setAuthStep("LOGIN");
+      setAuthError("Your private password is ready. Sign in with your individual work email and password.");
+    } catch (err: any) {
+      setAuthError(err?.message || "Unable to establish your employee password.");
+    } finally {
+      setIsAuthenticating(false);
+    }
+  };
+
   const handleEmailSignUp = async () => {
     const cleanEmail = inputEmail.trim().toLowerCase();
     if (!cleanEmail || !inputPassword) {
