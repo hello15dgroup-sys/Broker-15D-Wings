@@ -3483,6 +3483,8 @@ export default function BrokerPortal() {
             setActiveCrmSubTab(subTab);
           }}
           hasVerifiedOperator={hasVerifiedOperator}
+          showTeamManagement={brokerDbRecord?.account_type === "ORGANIZATION" &&
+            (!brokerDbRecord?.team_member_id || brokerDbRecord?.team_admin === true)}
           onOpenOperatorVerification={() => setShowAOCModal(true)}
           onOpenBookFlight={() => setShowBookFlightIframe(true)}
           onOpenReschedule={() => setShowRescheduleIframe(true)}
