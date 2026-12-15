@@ -279,7 +279,7 @@ async function handleBrokerTeamManagement(request: Request, env: Env): Promise<R
     let isOrganisationAdmin = false;
 
     const { data: memberships, error: membershipError } = await admin.from("broker_team_members")
-      .select("id, broker_id, team_admin, is_active, member_status")
+      .select("id, broker_id, team_admin, is_active, member_status, password_set_at")
       .eq("auth_user_id", actor.id).limit(2);
     if (membershipError) throw membershipError;
 
@@ -291,7 +291,7 @@ async function handleBrokerTeamManagement(request: Request, env: Env): Promise<R
 
     if (memberships?.length === 1) {
       const membership = memberships[0];
-      if (membership.is_active && membership.member_status === "ACTIVE" && membership.team_admin) {
+      if (membership.is_active && membership.member_status === "ACTIVE" && membership.password_set_at && membership.team_admin) {
         const { data: parentBroker, error: parentError } = await admin.from("brokers")
           .select("id, account_type, platform_access_status, auth_user_id")
           .eq("id", membership.broker_id).maybeSingle();
