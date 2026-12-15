@@ -1066,6 +1066,7 @@ export default function BrokerPortal() {
     | "proposal_builder"
     | "checkout_engine"
     | "operational_radar"
+    | "team_management"
     | "customization"
     | "manifest"
   >("crm_workspace");
