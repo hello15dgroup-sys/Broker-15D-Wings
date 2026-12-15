@@ -761,7 +761,7 @@ export default function BrokerPortal() {
           }
           const { data: refreshedMemberships, error: refreshError } = await supabase
             .from("broker_team_members")
-            .select("id, broker_id, is_active, member_status, team_admin, can_create_missions")
+            .select("id, broker_id, email, full_name, role, is_active, member_status, team_admin, can_create_missions")
             .eq("auth_user_id", authId)
             .limit(2);
           if (refreshError || refreshedMemberships?.length !== 1) {
