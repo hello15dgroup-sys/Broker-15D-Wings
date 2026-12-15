@@ -664,7 +664,7 @@ export default function BrokerPortal() {
     };
   });
 
-  const [authStep, setAuthStep] = useState<"LOGIN" | "SIGNUP" | "EMAIL_OTP" | "PROFILE_SETUP" | "FORGOT_PASSWORD" | "SET_TEAM_PASSWORD">(
+  const [authStep, setAuthStep] = useState<"LOGIN" | "SIGNUP" | "EMAIL_OTP" | "PROFILE_SETUP" | "FORGOT_PASSWORD" | "SET_TEAM_PASSWORD" | "RESET_PASSWORD">(
     "LOGIN",
   );
   const [inputId, setInputId] = useState(missionId || "");
@@ -672,6 +672,8 @@ export default function BrokerPortal() {
   const [inputPassword, setInputPassword] = useState("");
   const [teamPassword, setTeamPassword] = useState("");
   const [teamPasswordConfirm, setTeamPasswordConfirm] = useState("");
+  const [recoveryPassword, setRecoveryPassword] = useState("");
+  const [recoveryPasswordConfirm, setRecoveryPasswordConfirm] = useState("");
   const [inputPhone, setInputPhone] = useState("");
   const [countryCode, setCountryCode] = useState("+234");
   const [countrySearch, setCountrySearch] = useState("");
@@ -920,7 +922,13 @@ export default function BrokerPortal() {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "PASSWORD_RECOVERY") {
+        setSessionVerified(false);
+        setAuthStep("RESET_PASSWORD");
+        setAuthError("");
+        return;
+      }
       if (session) {
         syncBrokerSession(session);
       } else {
@@ -1620,6 +1628,53 @@ export default function BrokerPortal() {
       setAuthError("Your private password is ready. Sign in with your individual work email and password.");
     } catch (err: any) {
       setAuthError(err?.message || "Unable to establish your employee password.");
+    } finally {
+      setIsAuthenticating(false);
+    }
+  };
+
+  const handlePasswordRecovery = async () => {
+    const cleanEmail = inputEmail.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes("@")) {
+      setAuthError("Enter the work email address registered to your Broker account.");
+      return;
+    }
+    setAuthError("");
+    setIsAuthenticating(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo: window.location.origin,
+      });
+      if (error) throw error;
+      setAuthError("If this work email is registered, Supabase Auth has sent a secure password-recovery link.");
+    } catch (err: any) {
+      setAuthError(err?.message || "Password recovery could not be started.");
+    } finally {
+      setIsAuthenticating(false);
+    }
+  };
+
+  const handleCompletePasswordRecovery = async () => {
+    setAuthError("");
+    if (recoveryPassword.length < 12 || recoveryPassword.length > 128 || /\\s/.test(recoveryPassword)) {
+      setAuthError("Use a password of 12–128 characters without spaces.");
+      return;
+    }
+    if (recoveryPassword !== recoveryPasswordConfirm) {
+      setAuthError("The password confirmation does not match.");
+      return;
+    }
+    setIsAuthenticating(true);
+    try {
+      const { error } = await supabase.auth.updateUser({ password: recoveryPassword });
+      if (error) throw error;
+      setRecoveryPassword("");
+      setRecoveryPasswordConfirm("");
+      await supabase.auth.signOut();
+      setAuthStep("LOGIN");
+      setAuthError("Your password has been reset. Sign in with your new credentials.");
+    } catch (err: any) {
+      setAuthError(err?.message || "Your password could not be reset.");
     } finally {
       setIsAuthenticating(false);
     }
