@@ -664,12 +664,14 @@ export default function BrokerPortal() {
     };
   });
 
-  const [authStep, setAuthStep] = useState<"LOGIN" | "SIGNUP" | "EMAIL_OTP" | "PROFILE_SETUP" | "FORGOT_PASSWORD">(
+  const [authStep, setAuthStep] = useState<"LOGIN" | "SIGNUP" | "EMAIL_OTP" | "PROFILE_SETUP" | "FORGOT_PASSWORD" | "SET_TEAM_PASSWORD">(
     "LOGIN",
   );
   const [inputId, setInputId] = useState(missionId || "");
   const [inputEmail, setInputEmail] = useState("");
   const [inputPassword, setInputPassword] = useState("");
+  const [teamPassword, setTeamPassword] = useState("");
+  const [teamPasswordConfirm, setTeamPasswordConfirm] = useState("");
   const [inputPhone, setInputPhone] = useState("");
   const [countryCode, setCountryCode] = useState("+234");
   const [countrySearch, setCountrySearch] = useState("");
@@ -743,7 +745,7 @@ export default function BrokerPortal() {
       let teamMembership: any = null;
       const { data: memberships, error: membershipError } = await supabase
         .from("broker_team_members")
-        .select("id, broker_id, email, full_name, role, is_active, member_status, team_admin, can_create_missions")
+        .select("id, broker_id, email, full_name, role, is_active, member_status, team_admin, can_create_missions, password_set_at")
         .eq("auth_user_id", authId)
         .limit(2);
       if (membershipError) throw membershipError;
@@ -793,6 +795,13 @@ export default function BrokerPortal() {
           setSessionVerified(false);
           await supabase.auth.signOut();
           setAuthError("Your broker organisation access is inactive. Contact your organisation administrator.");
+          return;
+        }
+
+        if (!teamMembership.password_set_at) {
+          setSessionVerified(false);
+          setAuthStep("SET_TEAM_PASSWORD");
+          setAuthError("Your invitation is verified. Create your own private password before entering the organisation workspace.");
           return;
         }
 
@@ -1918,14 +1927,22 @@ export default function BrokerPortal() {
                 ? "FLIGHT BROKER"
                 : authStep === "SIGNUP"
                   ? "CREATE BROKER ACCOUNT"
-                  : "EMAIL VERIFICATION"}
+                  : authStep === "SET_TEAM_PASSWORD"
+                    ? "SECURE YOUR ACCOUNT"
+                    : authStep === "FORGOT_PASSWORD"
+                      ? "PASSWORD RECOVERY"
+                      : "EMAIL VERIFICATION"}
             </h2>
             <p className="font-sync uppercase text-purple-700 tracking-[0.3em] text-[10px] font-bold pt-1">
               {authStep === "LOGIN"
                 ? "BROKER PORTAL LOGIN"
                 : authStep === "SIGNUP"
                   ? "PHASE 1 REGISTRATION"
-                  : "EMAIL OTP VERIFICATION"}
+                  : authStep === "SET_TEAM_PASSWORD"
+                    ? "INDIVIDUAL EMPLOYEE CREDENTIALS"
+                    : authStep === "FORGOT_PASSWORD"
+                      ? "RESET YOUR PASSWORD"
+                      : "EMAIL OTP VERIFICATION"}
             </p>
           </div>
 
