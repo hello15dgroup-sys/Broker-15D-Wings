@@ -79,6 +79,7 @@ AS $function$
       AND tm.auth_user_id = auth.uid()
       AND tm.is_active = true
       AND tm.member_status = 'ACTIVE'
+      AND tm.password_set_at IS NOT NULL
       AND b.platform_access_status = 'ACTIVE'
   ),
   principal_access AS (
@@ -171,6 +172,7 @@ BEGIN
         AND tm.auth_user_id = p_actor_auth_user_id
         AND tm.is_active = true
         AND tm.member_status = 'ACTIVE'
+        AND tm.password_set_at IS NOT NULL
         AND tm.can_create_missions = true
     ) THEN
       RETURN false;
@@ -275,6 +277,7 @@ BEGIN
           AND tm.auth_user_id = t.auth_user_id
           AND tm.is_active = true
           AND tm.member_status = 'ACTIVE'
+          AND tm.password_set_at IS NOT NULL
           AND tm.can_create_missions = true
       )
     )
