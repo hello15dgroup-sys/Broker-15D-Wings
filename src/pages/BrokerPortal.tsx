@@ -1690,8 +1690,8 @@ export default function BrokerPortal() {
       setAuthError("Email and password are required.");
       return;
     }
-    if (inputPassword.length < 8) {
-      setAuthError("Use a password with at least 8 characters.");
+    if (inputPassword.length < 12 || inputPassword.length > 128 || /\s/.test(inputPassword)) {
+      setAuthError("Use a password of 12–128 characters without spaces.");
       return;
     }
     setAuthError("");
