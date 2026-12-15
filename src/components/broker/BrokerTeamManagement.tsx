@@ -219,7 +219,9 @@ export default function BrokerTeamManagement({ brokerId }: { brokerId?: string }
                         <p className="text-xs text-slate-500">{member.email} · {ROLE_OPTIONS.find((item) => item.value === member.role)?.label || member.role}</p>
                       </div>
                       <div className="flex items-center gap-2">
-                        {member.member_status === "REVOKED" || !member.is_active ? (
+                        {member.member_status === "INVITED" ? (
+                          <span className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-800">Invitation pending</span>
+                        ) : member.member_status === "REVOKED" || member.member_status === "SUSPENDED" || !member.is_active ? (
                           <button type="button" disabled={busy} onClick={() => changeStatus(member, "reactivate")} className="rounded-lg border border-emerald-200 px-3 py-2 text-[11px] font-medium text-emerald-700 hover:bg-emerald-50 disabled:opacity-50">Reactivate</button>
                         ) : (
                           <button type="button" disabled={busy} onClick={() => changeStatus(member, "revoke")} className="rounded-lg border border-red-200 px-3 py-2 text-[11px] font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"><XCircle className="inline w-3.5 h-3.5 mr-1" />Revoke</button>
