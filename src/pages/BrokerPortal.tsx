@@ -927,34 +927,37 @@ export default function BrokerPortal() {
         }
 
         let broker: any = null;
-        const { data: principalBroker } = await supabase
-          .from("brokers")
-          .select("*")
+        const { data: memberships, error: membershipError } = await supabase
+          .from("broker_team_members")
+          .select("id, broker_id, is_active, member_status")
           .eq("auth_user_id", user.user.id)
-          .maybeSingle();
-        broker = principalBroker;
+          .limit(2);
+        if (membershipError) throw membershipError;
 
-        if (!broker) {
-          const { data: memberships, error: membershipError } = await supabase
-            .from("broker_team_members")
-            .select("id, broker_id, is_active, member_status")
-            .eq("auth_user_id", user.user.id)
-            .limit(2);
-          if (membershipError) throw membershipError;
-          if (memberships?.length === 1) {
-            const member = memberships[0];
-            if (
-              (member.is_active && member.member_status === "ACTIVE") ||
-              member.member_status === "INVITED"
-            ) {
-              const { data: parentBroker } = await supabase
-                .from("brokers")
-                .select("*")
-                .eq("id", member.broker_id)
-                .maybeSingle();
-              if (parentBroker?.platform_access_status === "ACTIVE") broker = parentBroker;
-            }
+        if (memberships && memberships.length > 1) {
+          setHasVerifiedOperator(false);
+          return;
+        }
+
+        if (memberships?.length === 1) {
+          const member = memberships[0];
+          if (member.is_active && member.member_status === "ACTIVE") {
+            const { data: parentBroker, error: parentError } = await supabase
+              .from("brokers")
+              .select("*")
+              .eq("id", member.broker_id)
+              .maybeSingle();
+            if (parentError) throw parentError;
+            if (parentBroker?.platform_access_status === "ACTIVE") broker = parentBroker;
           }
+        } else {
+          const { data: principalBroker, error: principalError } = await supabase
+            .from("brokers")
+            .select("*")
+            .eq("auth_user_id", user.user.id)
+            .maybeSingle();
+          if (principalError) throw principalError;
+          broker = principalBroker;
         }
 
         if (broker) {
