@@ -223,6 +223,51 @@ async function handleBrokerTeamManagement(request: Request, env: Env): Promise<R
       return respond(200, { success: true, activated: true });
     }
 
+    // Invitation links establish a temporary verified session. Each employee must
+    // set a private password before the organisation account can be used normally.
+    if (action === "set_password") {
+      const password = String(body.password || "");
+      if (password.length < 12 || password.length > 128 || /\\s/.test(password)) {
+        return respond(400, { success: false, error: "PASSWORD_POLICY_FAILED", message: "Use a password of 12–128 characters without spaces." });
+      }
+
+      const { data: memberships, error: membershipError } = await admin.from("broker_team_members")
+        .select("id, broker_id, is_active, member_status, password_set_at")
+        .eq("auth_user_id", actor.id).limit(2);
+      if (membershipError) throw membershipError;
+      if (!memberships?.length) return respond(404, { success: false, error: "BROKER_TEAM_MEMBERSHIP_NOT_FOUND" });
+      if (memberships.length !== 1) return respond(409, { success: false, error: "BROKER_MEMBERSHIP_SELECTION_REQUIRED" });
+      const member = memberships[0];
+      if (!member.is_active || member.member_status !== "ACTIVE") {
+        return respond(403, { success: false, error: "BROKER_TEAM_MEMBERSHIP_INACTIVE" });
+      }
+      if (member.password_set_at) {
+        return respond(409, { success: false, error: "BROKER_PASSWORD_ALREADY_INITIALISED" });
+      }
+
+      const { error: passwordError } = await admin.auth.admin.updateUserById(actor.id, { password });
+      if (passwordError) throw passwordError;
+
+      const passwordSetAt = new Date().toISOString();
+      const { error: updateError } = await admin.from("broker_team_members")
+        .update({ password_set_at: passwordSetAt, updated_at: passwordSetAt })
+        .eq("id", member.id).eq("auth_user_id", actor.id)
+        .is("password_set_at", null);
+      if (updateError) throw updateError;
+
+      const { error: auditError } = await admin.from("broker_access_audit").insert({
+        broker_id: member.broker_id,
+        actor_auth_user_id: actor.id,
+        subject_auth_user_id: actor.id,
+        team_member_id: member.id,
+        event_type: "BROKER_TEAM_MEMBER_PASSWORD_INITIALISED",
+        event_details: { method: "verified_invitation" },
+      });
+      if (auditError) throw auditError;
+
+      return respond(200, { success: true });
+    }
+
     const { data: platformAdmin } = await admin.from("broker_platform_admins")
       .select("auth_user_id").eq("auth_user_id", actor.id).eq("is_active", true).maybeSingle();
     const isPlatformAdmin = Boolean(platformAdmin);
