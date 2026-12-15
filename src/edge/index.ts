@@ -65,7 +65,7 @@ async function handleBrokerMissionTicket(request: Request, env: Env): Promise<Re
 
     const { data: members, error: memberError } = await admin
       .from("broker_team_members")
-      .select("id, broker_id, is_active, member_status, can_create_missions")
+      .select("id, broker_id, is_active, member_status, can_create_missions, password_set_at")
       .eq("auth_user_id", user.id)
       .limit(2);
     if (memberError) throw memberError;
@@ -80,6 +80,9 @@ async function handleBrokerMissionTicket(request: Request, env: Env): Promise<Re
       let member = members[0];
       if (!member.is_active || member.member_status !== "ACTIVE") {
         return respond(403, { success: false, error: "BROKER_TEAM_MEMBERSHIP_INACTIVE" });
+      }
+      if (!member.password_set_at) {
+        return respond(403, { success: false, error: "BROKER_EMPLOYEE_PASSWORD_SETUP_REQUIRED" });
       }
 
       const { data: parentBroker, error: parentError } = await admin
