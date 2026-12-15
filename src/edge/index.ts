@@ -500,9 +500,16 @@ async function handleBrokerTeamManagement(request: Request, env: Env): Promise<R
       if (accountType === "INDIVIDUAL") {
         const { count, error: countError } = await admin.from("broker_team_members")
           .select("id", { count: "exact", head: true })
-          .eq("broker_id", brokerId).eq("is_active", true);
+          .eq("broker_id", brokerId)
+          .not("member_status", "in", '("REVOKED","SUSPENDED")');
         if (countError) throw countError;
-        if ((count || 0) > 0) return respond(409, { success: false, error: "ACTIVE_TEAM_MEMBERS_PREVENT_INDIVIDUAL_CONVERSION" });
+        if ((count || 0) > 0) {
+          return respond(409, {
+            success: false,
+            error: "ACTIVE_OR_PENDING_TEAM_MEMBERS_PREVENT_INDIVIDUAL_CONVERSION",
+            message: "Revoke or resolve every active and pending employee membership before converting this organisation to an individual broker account.",
+          });
+        }
       }
       const { error } = await admin.from("brokers").update({ account_type: accountType }).eq("id", brokerId);
       if (error) throw error;
