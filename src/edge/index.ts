@@ -363,6 +363,19 @@ async function handleBrokerTeamManagement(request: Request, env: Env): Promise<R
       if (!member) return respond(404, { success: false, error: "TEAM_MEMBER_NOT_FOUND" });
 
       if (action === "permissions") {
+        if (member.team_admin === true && body.teamAdmin === false) {
+          const { count, error: adminCountError } = await admin.from("broker_team_members")
+            .select("id", { count: "exact", head: true })
+            .eq("broker_id", brokerId)
+            .eq("team_admin", true)
+            .eq("is_active", true)
+            .eq("member_status", "ACTIVE")
+            .neq("id", memberId);
+          if (adminCountError) throw adminCountError;
+          if ((count || 0) === 0) {
+            return respond(409, { success: false, error: "LAST_ORGANISATION_ADMIN_REQUIRED" });
+          }
+        }
         const patch: Record<string, unknown> = {};
         if (typeof body.teamAdmin === "boolean") patch.team_admin = body.teamAdmin;
         if (typeof body.canCreateMissions === "boolean") patch.can_create_missions = body.canCreateMissions;
@@ -382,6 +395,19 @@ async function handleBrokerTeamManagement(request: Request, env: Env): Promise<R
       }
 
       if (action === "revoke") {
+        if (member.team_admin === true && member.is_active && member.member_status === "ACTIVE") {
+          const { count, error: adminCountError } = await admin.from("broker_team_members")
+            .select("id", { count: "exact", head: true })
+            .eq("broker_id", brokerId)
+            .eq("team_admin", true)
+            .eq("is_active", true)
+            .eq("member_status", "ACTIVE")
+            .neq("id", memberId);
+          if (adminCountError) throw adminCountError;
+          if ((count || 0) === 0) {
+            return respond(409, { success: false, error: "LAST_ORGANISATION_ADMIN_REQUIRED" });
+          }
+        }
         const { error: updateError } = await admin.from("broker_team_members").update({
           is_active: false, member_status: "REVOKED",
           revoked_at: new Date().toISOString(), revoked_by_auth_user_id: actor.id,
