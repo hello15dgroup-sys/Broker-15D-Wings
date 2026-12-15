@@ -318,6 +318,7 @@ async function handleBrokerTeamManagement(request: Request, env: Env): Promise<R
       if (existing) return respond(409, { success: false, error: "TEAM_MEMBER_ALREADY_EXISTS" });
 
       const { data: inviteResult, error: inviteError } = await admin.auth.admin.inviteUserByEmail(email, {
+        redirectTo: "https://broker.15dwings.com.ng",
         data: { full_name: fullName, broker_invitation: true, broker_id: brokerId },
       });
       if (inviteError || !inviteResult?.user?.id) {
