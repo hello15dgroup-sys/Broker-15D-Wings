@@ -121,19 +121,14 @@ USING (
   OR public.is_current_broker_admin(broker_id)
 );
 
--- The identity resolver and ticket issuer query team memberships by auth user ID.
-CREATE INDEX IF NOT EXISTS broker_team_members_auth_user_id_idx
-ON public.broker_team_members (auth_user_id)
-WHERE auth_user_id IS NOT NULL;
-
 -- This implementation supports one organisation per employee identity. Enforce
 -- the same invariant in Postgres so a second membership cannot create ambiguity.
 CREATE UNIQUE INDEX IF NOT EXISTS broker_team_members_auth_user_unique_idx
 ON public.broker_team_members (auth_user_id)
 WHERE auth_user_id IS NOT NULL;
 
-CREATE UNIQUE INDEX IF NOT EXISTS broker_team_members_broker_email_unique_idx
-ON public.broker_team_members (broker_id, lower(email));
+-- The existing broker_team_members_broker_email_lower_uidx already enforces
+-- case-insensitive email uniqueness within an organisation.
 
 -- Broker attribution is always revalidated at the point of mission login.
 -- The API calls this RPC using service_role; browser roles must not invoke it.
