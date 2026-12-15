@@ -721,6 +721,13 @@ export default function BrokerPortal() {
       const authId = session.user.id;
       const email = session.user.email || "";
 
+      if (!session.user.email_confirmed_at) {
+        setSessionVerified(false);
+        await supabase.auth.signOut();
+        setAuthError("Verify your email address before accessing the 15D Broker portal.");
+        return;
+      }
+
       // Resolve organisation membership first. A team employee must never
       // fall through to an individual broker profile, even if a legacy shadow row exists.
       let broker: any = null;
