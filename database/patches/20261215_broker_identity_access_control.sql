@@ -5,6 +5,9 @@
 
 BEGIN;
 
+ALTER TABLE public.broker_team_members
+  ADD COLUMN IF NOT EXISTS password_set_at timestamptz;
+
 -- Organisation invitees must not receive an individual broker principal from the
 -- auth.users trigger. Their authority comes exclusively from broker_team_members.
 CREATE OR REPLACE FUNCTION public.handle_new_broker()
