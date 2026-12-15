@@ -2029,9 +2029,11 @@ export default function BrokerPortal() {
                   ? "CREATE BROKER ACCOUNT"
                   : authStep === "SET_TEAM_PASSWORD"
                     ? "SECURE YOUR ACCOUNT"
-                    : authStep === "FORGOT_PASSWORD"
-                      ? "PASSWORD RECOVERY"
-                      : "EMAIL VERIFICATION"}
+                    : authStep === "RESET_PASSWORD"
+                      ? "SET NEW PASSWORD"
+                      : authStep === "FORGOT_PASSWORD"
+                        ? "PASSWORD RECOVERY"
+                        : "EMAIL VERIFICATION"}
             </h2>
             <p className="font-sync uppercase text-purple-700 tracking-[0.3em] text-[10px] font-bold pt-1">
               {authStep === "LOGIN"
@@ -2040,9 +2042,11 @@ export default function BrokerPortal() {
                   ? "PHASE 1 REGISTRATION"
                   : authStep === "SET_TEAM_PASSWORD"
                     ? "INDIVIDUAL EMPLOYEE CREDENTIALS"
-                    : authStep === "FORGOT_PASSWORD"
-                      ? "RESET YOUR PASSWORD"
-                      : "EMAIL OTP VERIFICATION"}
+                    : authStep === "RESET_PASSWORD"
+                      ? "SECURE CREDENTIAL RESET"
+                      : authStep === "FORGOT_PASSWORD"
+                        ? "RESET YOUR PASSWORD"
+                        : "EMAIL OTP VERIFICATION"}
             </p>
           </div>
 
@@ -2373,15 +2377,11 @@ export default function BrokerPortal() {
 
                   <div className="space-y-2 pt-2">
                     <button
-                      onClick={async () => {
-                         // Simple placeholder for now: trigger OTP engine
-                         setAuthError("Password reset requested. Check your email for an OTP.");
-                         // Logic to call API endpoint should be added here
-                      }}
+                      onClick={handlePasswordRecovery}
                       disabled={isAuthenticating}
                       className="w-full py-4 rounded-2xl text-xs font-sync uppercase tracking-[0.25em] font-bold bg-purple-600 text-white hover:bg-purple-700 transition-all shadow-[0_10px_25px_rgba(147,51,234,0.35)] active:scale-[0.98] cursor-pointer"
                     >
-                      {isAuthenticating ? "SENDING..." : "SEND RESET CODE"}
+                      {isAuthenticating ? "SENDING..." : "SEND RECOVERY LINK"}
                     </button>
 
                     <button
@@ -2391,6 +2391,31 @@ export default function BrokerPortal() {
                       ← BACK TO LOGIN
                     </button>
                   </div>
+                </motion.div>
+              ) : authStep === "RESET_PASSWORD" ? (
+                <motion.div
+                  key="reset-password-step"
+                  initial={{ opacity: 0, x: 10 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: -10 }}
+                  className="space-y-5 text-left"
+                >
+                  <div className="space-y-1">
+                    <h3 className="font-sync uppercase text-[11px] font-bold tracking-wider text-gray-950">Choose a new password</h3>
+                    <p className="font-lexend text-xs leading-relaxed text-gray-600">Use a private password that is not shared with another broker or employee.</p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="font-sync uppercase text-[9px] text-gray-950 block ml-1 font-bold">NEW PASSWORD</label>
+                    <input type="password" autoComplete="new-password" value={recoveryPassword} onChange={(e) => setRecoveryPassword(e.target.value)} className="w-full border-2 border-purple-100 rounded-2xl px-4 py-3.5 font-lexend text-sm outline-none bg-purple-50/40 text-gray-950 font-medium focus:border-purple-600 focus:bg-white" placeholder="At least 12 characters" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="font-sync uppercase text-[9px] text-gray-950 block ml-1 font-bold">CONFIRM PASSWORD</label>
+                    <input type="password" autoComplete="new-password" value={recoveryPasswordConfirm} onChange={(e) => setRecoveryPasswordConfirm(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") handleCompletePasswordRecovery(); }} className="w-full border-2 border-purple-100 rounded-2xl px-4 py-3.5 font-lexend text-sm outline-none bg-purple-50/40 text-gray-950 font-medium focus:border-purple-600 focus:bg-white" placeholder="Repeat your new password" />
+                  </div>
+                  {authError && <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-xs text-center w-full text-red-600 font-semibold">{authError}</motion.p>}
+                  <button type="button" onClick={handleCompletePasswordRecovery} disabled={isAuthenticating || recoveryPassword.length < 12 || recoveryPassword !== recoveryPasswordConfirm} className="w-full py-4 rounded-2xl text-xs font-sync uppercase tracking-[0.25em] font-bold bg-purple-600 text-white hover:bg-purple-700 transition-all shadow-[0_10px_25px_rgba(147,51,234,0.35)] active:scale-[0.98] disabled:opacity-50">
+                    {isAuthenticating ? "UPDATING PASSWORD..." : "UPDATE PASSWORD"}
+                  </button>
                 </motion.div>
               ) : authStep === "SET_TEAM_PASSWORD" ? (
                 <motion.div
