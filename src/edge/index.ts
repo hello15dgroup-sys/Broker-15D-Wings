@@ -78,25 +78,6 @@ async function handleBrokerMissionTicket(request: Request, env: Env): Promise<Re
 
     if (members?.length === 1) {
       let member = members[0];
-      if (member.member_status === "INVITED" && user.email_confirmed_at) {
-        const { error: activationError } = await admin.from("broker_team_members").update({
-          is_active: true,
-          member_status: "ACTIVE",
-          updated_at: new Date().toISOString(),
-        }).eq("id", member.id).eq("auth_user_id", user.id).eq("member_status", "INVITED");
-        if (activationError) throw activationError;
-        const { error: invitationAuditError } = await admin.from("broker_access_audit").insert({
-          broker_id: member.broker_id,
-          actor_auth_user_id: user.id,
-          subject_auth_user_id: user.id,
-          team_member_id: member.id,
-          event_type: "BROKER_TEAM_INVITATION_ACCEPTED",
-          event_details: { verified_email: true },
-        });
-        if (invitationAuditError) throw invitationAuditError;
-        member = { ...member, is_active: true, member_status: "ACTIVE" };
-      }
-
       if (!member.is_active || member.member_status !== "ACTIVE") {
         return respond(403, { success: false, error: "BROKER_TEAM_MEMBERSHIP_INACTIVE" });
       }
