@@ -2337,6 +2337,57 @@ export default function BrokerPortal() {
                     </button>
                   </div>
                 </motion.div>
+              ) : authStep === "SET_TEAM_PASSWORD" ? (
+                <motion.div
+                  key="set-team-password-step"
+                  initial={{ opacity: 0, x: 10 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: -10 }}
+                  className="space-y-5 text-left"
+                >
+                  <div className="space-y-1">
+                    <h3 className="font-sync uppercase text-[11px] font-bold tracking-wider text-gray-950">Create your individual password</h3>
+                    <p className="font-lexend text-xs leading-relaxed text-gray-600">
+                      This account belongs to you, not to the organisation administrator. Do not share this password with another broker or employee.
+                    </p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="font-sync uppercase text-[9px] text-gray-950 block ml-1 font-bold">NEW PASSWORD</label>
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      value={teamPassword}
+                      onChange={(e) => setTeamPassword(e.target.value)}
+                      className="w-full border-2 border-purple-100 rounded-2xl px-4 py-3.5 font-lexend text-sm outline-none bg-purple-50/40 text-gray-950 font-medium focus:border-purple-600 focus:bg-white"
+                      placeholder="At least 12 characters"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="font-sync uppercase text-[9px] text-gray-950 block ml-1 font-bold">CONFIRM PASSWORD</label>
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      value={teamPasswordConfirm}
+                      onChange={(e) => setTeamPasswordConfirm(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === "Enter") handleSetTeamPassword(); }}
+                      className="w-full border-2 border-purple-100 rounded-2xl px-4 py-3.5 font-lexend text-sm outline-none bg-purple-50/40 text-gray-950 font-medium focus:border-purple-600 focus:bg-white"
+                      placeholder="Repeat your new password"
+                    />
+                  </div>
+                  {authError && (
+                    <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-xs text-center w-full text-red-600 font-semibold">
+                      {authError}
+                    </motion.p>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleSetTeamPassword}
+                    disabled={isAuthenticating || teamPassword.length < 12 || teamPassword !== teamPasswordConfirm}
+                    className="w-full py-4 rounded-2xl text-xs font-sync uppercase tracking-[0.25em] font-bold bg-purple-600 text-white hover:bg-purple-700 transition-all shadow-[0_10px_25px_rgba(147,51,234,0.35)] active:scale-[0.98] disabled:opacity-50"
+                  >
+                    {isAuthenticating ? "SECURING ACCOUNT..." : "SET PASSWORD & CONTINUE"}
+                  </button>
+                </motion.div>
               ) : (
                 <motion.div
                   key="profile-step"
