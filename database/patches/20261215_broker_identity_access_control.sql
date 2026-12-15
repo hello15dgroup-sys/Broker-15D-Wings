@@ -93,6 +93,13 @@ AS $function$
   LIMIT 1;
 $function$;
 
+REVOKE ALL ON FUNCTION public.current_broker_access() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.current_broker_access() TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.is_current_broker_admin(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.is_current_broker_admin(uuid) TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.is_current_broker_member(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.is_current_broker_member(uuid) TO authenticated, service_role;
+
 -- Employees can read their own membership; only organisation admins can read
 -- the wider roster. Server-side team-management routes use service_role.
 DROP POLICY IF EXISTS "Broker team members can read own organisation roster"
@@ -217,6 +224,9 @@ BEGIN
 END;
 $function$;
 
+REVOKE ALL ON FUNCTION public.attribute_mission_to_broker(text, uuid, uuid, uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.attribute_mission_to_broker(text, uuid, uuid, uuid) TO service_role;
+
 -- Ticket redemption atomically marks a ticket as used and records its audit event.
 -- A concurrent replay cannot redeem the same ticket twice.
 CREATE OR REPLACE FUNCTION public.redeem_broker_mission_launch_ticket(
@@ -278,5 +288,8 @@ BEGIN
   RETURN QUERY SELECT v_ticket.broker_id, v_ticket.auth_user_id, v_ticket.team_member_id;
 END;
 $function$;
+
+REVOKE ALL ON FUNCTION public.redeem_broker_mission_launch_ticket(text, text, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.redeem_broker_mission_launch_ticket(text, text, text) TO service_role;
 
 COMMIT;
