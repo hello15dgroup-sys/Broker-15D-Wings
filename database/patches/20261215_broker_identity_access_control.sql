@@ -1,5 +1,7 @@
 -- 15D Wings: Broker identity, organisation membership and VIP mission attribution
 -- Applied to Supabase project mhplukffgcxiorpfunyy on 2026-12-15.
+-- Follow-up hardening is also recorded in Supabase migration
+-- 20261215180251_broker_identity_password_and_audit_hardening.
 -- Keep this patch with the broker application source so the live database changes
 -- are reproducible. Existing broker/team/ticket tables and indexes are prerequisites.
 
