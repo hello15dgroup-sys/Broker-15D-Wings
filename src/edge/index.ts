@@ -227,7 +227,7 @@ async function handleBrokerTeamManagement(request: Request, env: Env): Promise<R
     // set a private password before the organisation account can be used normally.
     if (action === "set_password") {
       const password = String(body.password || "");
-      if (password.length < 12 || password.length > 128 || /\\s/.test(password)) {
+      if (password.length < 12 || password.length > 128 || /\s/.test(password)) {
         return respond(400, { success: false, error: "PASSWORD_POLICY_FAILED", message: "Use a password of 12–128 characters without spaces." });
       }
 
