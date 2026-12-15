@@ -31,6 +31,7 @@ export type BrokerTabType =
   | 'proposal_builder' 
   | 'checkout_engine' 
   | 'operational_radar' 
+  | 'team_management'
   | 'customization' 
   | 'manifest';
 
