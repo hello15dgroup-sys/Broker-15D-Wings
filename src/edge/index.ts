@@ -252,11 +252,15 @@ async function handleBrokerTeamManagement(request: Request, env: Env): Promise<R
       if (passwordError) throw passwordError;
 
       const passwordSetAt = new Date().toISOString();
-      const { error: updateError } = await admin.from("broker_team_members")
+      const { data: passwordUpdate, error: updateError } = await admin.from("broker_team_members")
         .update({ password_set_at: passwordSetAt, updated_at: passwordSetAt })
         .eq("id", member.id).eq("auth_user_id", actor.id)
-        .is("password_set_at", null);
+        .is("password_set_at", null)
+        .select("id").maybeSingle();
       if (updateError) throw updateError;
+      if (!passwordUpdate?.id) {
+        return respond(409, { success: false, error: "BROKER_PASSWORD_SETUP_STATE_CHANGED", message: "The employee credential state changed. Sign in again and retry." });
+      }
 
       const { error: auditError } = await admin.from("broker_access_audit").insert({
         broker_id: member.broker_id,
