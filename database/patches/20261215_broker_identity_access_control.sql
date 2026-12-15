@@ -32,9 +32,9 @@ BEGIN
     COALESCE(NEW.raw_user_meta_data->>'legal_first_name', SPLIT_PART(NEW.email, '@', 1)),
     FALSE
   )
-  ON CONFLICT (email) DO UPDATE
-  SET auth_user_id = COALESCE(public.brokers.auth_user_id, EXCLUDED.auth_user_id),
-      updated_at = CURRENT_TIMESTAMP;
+  -- Never claim an existing broker profile by email. Existing records require
+  -- an explicit platform-admin identity-linking process.
+  ON CONFLICT (email) DO NOTHING;
 
   RETURN NEW;
 EXCEPTION WHEN OTHERS THEN
