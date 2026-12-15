@@ -46,6 +46,7 @@ export const VipEscrowIframe: React.FC<VipEscrowIframeProps> = ({
   const portalOrigin = new URL(portalSrc).origin;
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const fullscreenIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const brokerAuthUserIdRef = useRef<string | null>(null);
 
   const [missionIdInput, setMissionIdInput] = useState(initialMissionId || '');
   const [bookingEmailInput, setBookingEmailInput] = useState(initialEmail || '');
@@ -114,10 +115,28 @@ export const VipEscrowIframe: React.FC<VipEscrowIframeProps> = ({
       });
     };
 
+    // Track the authenticated principal, not merely whether a Supabase session exists.
+    // Switching accounts in the same browser must revoke the previous VIP iframe session
+    // before requesting a ticket for the newly authenticated broker.
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      brokerAuthUserIdRef.current = session?.user?.id || null;
+    });
+
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === 'SIGNED_OUT') {
+      if (event === 'SIGNED_OUT' || !session) {
+        brokerAuthUserIdRef.current = null;
         notifyVipFrames('15D_BROKER_LOGOUT');
-      } else if (session && (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED')) {
+        return;
+      }
+
+      const nextUserId = session.user.id;
+      const previousUserId = brokerAuthUserIdRef.current;
+      if (previousUserId && previousUserId !== nextUserId) {
+        notifyVipFrames('15D_BROKER_LOGOUT');
+      }
+      brokerAuthUserIdRef.current = nextUserId;
+
+      if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
         notifyVipFrames('15D_BROKER_SESSION_REFRESH');
       }
     });
