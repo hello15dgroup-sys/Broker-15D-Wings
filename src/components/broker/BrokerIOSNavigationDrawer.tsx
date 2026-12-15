@@ -274,7 +274,7 @@ export const BrokerIOSNavigationDrawer: React.FC<BrokerIOSNavigationDrawerProps>
                   )}
 
                   <button
-                    onClick={() => handleTabClick('proposal_builder')
+                    onClick={() => handleTabClick('proposal_builder')}
                     className={`w-full p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer ${
                       activeTab === 'proposal_builder' ? 'bg-purple-50/80 text-purple-900 font-medium' : 'hover:bg-white text-slate-800'
                     }`}
