@@ -418,6 +418,17 @@ async function handleBrokerTeamManagement(request: Request, env: Env): Promise<R
         return respond(200, { success: true });
       }
 
+      if (member.member_status === "INVITED") {
+        return respond(409, { success: false, error: "BROKER_INVITATION_STILL_PENDING" });
+      }
+      if (!["REVOKED", "SUSPENDED"].includes(member.member_status) || !member.auth_user_id) {
+        return respond(409, { success: false, error: "BROKER_TEAM_MEMBER_REINVITATION_REQUIRED" });
+      }
+      const { data: invitedUser, error: invitedUserError } = await admin.auth.admin.getUserById(member.auth_user_id);
+      if (invitedUserError) throw invitedUserError;
+      if (!invitedUser?.user?.email_confirmed_at) {
+        return respond(409, { success: false, error: "BROKER_TEAM_MEMBER_EMAIL_NOT_VERIFIED" });
+      }
       const { error: updateError } = await admin.from("broker_team_members").update({
         is_active: true, member_status: "ACTIVE", revoked_at: null,
         revoked_by_auth_user_id: null, updated_at: new Date().toISOString(),
