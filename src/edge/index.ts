@@ -63,29 +63,20 @@ async function handleBrokerMissionTicket(request: Request, env: Env): Promise<Re
     let teamMemberId: string | null = null;
     let canCreateMissions = false;
 
-    const { data: principal, error: principalError } = await admin
-      .from("brokers")
-      .select("id, platform_access_status")
+    const { data: members, error: memberError } = await admin
+      .from("broker_team_members")
+      .select("id, broker_id, is_active, member_status, can_create_missions")
       .eq("auth_user_id", user.id)
-      .maybeSingle();
-    if (principalError) throw principalError;
+      .limit(2);
+    if (memberError) throw memberError;
 
-    if (principal) {
-      if (principal.platform_access_status !== "ACTIVE") {
-        return respond(403, { success: false, error: "BROKER_ACCOUNT_SUSPENDED" });
-      }
-      brokerId = principal.id;
-      canCreateMissions = true;
-    } else {
-      const { data: members, error: memberError } = await admin
-        .from("broker_team_members")
-        .select("id, broker_id, is_active, member_status, can_create_missions")
-        .eq("auth_user_id", user.id)
-        .limit(2);
-      if (memberError) throw memberError;
-      if (!members || members.length !== 1) {
-        return respond(403, { success: false, error: members?.length ? "BROKER_MEMBERSHIP_SELECTION_REQUIRED" : "BROKER_TEAM_MEMBERSHIP_INACTIVE" });
-      }
+    // Membership takes precedence over any legacy broker principal row.
+    // A revoked/inactive membership must never fall through to individual-broker access.
+    if (members && members.length > 1) {
+      return respond(403, { success: false, error: "BROKER_MEMBERSHIP_SELECTION_REQUIRED" });
+    }
+
+    if (members?.length === 1) {
       let member = members[0];
       if (member.member_status === "INVITED" && user.email_confirmed_at) {
         const { error: activationError } = await admin.from("broker_team_members").update({
@@ -94,7 +85,7 @@ async function handleBrokerMissionTicket(request: Request, env: Env): Promise<Re
           updated_at: new Date().toISOString(),
         }).eq("id", member.id).eq("auth_user_id", user.id).eq("member_status", "INVITED");
         if (activationError) throw activationError;
-        await admin.from("broker_access_audit").insert({
+        const { error: invitationAuditError } = await admin.from("broker_access_audit").insert({
           broker_id: member.broker_id,
           actor_auth_user_id: user.id,
           subject_auth_user_id: user.id,
@@ -102,24 +93,40 @@ async function handleBrokerMissionTicket(request: Request, env: Env): Promise<Re
           event_type: "BROKER_TEAM_INVITATION_ACCEPTED",
           event_details: { verified_email: true },
         });
+        if (invitationAuditError) throw invitationAuditError;
         member = { ...member, is_active: true, member_status: "ACTIVE" };
       }
+
       if (!member.is_active || member.member_status !== "ACTIVE") {
         return respond(403, { success: false, error: "BROKER_TEAM_MEMBERSHIP_INACTIVE" });
       }
 
-      const { data: broker, error: brokerError } = await admin
+      const { data: parentBroker, error: parentError } = await admin
         .from("brokers")
         .select("id, platform_access_status")
         .eq("id", member.broker_id)
         .maybeSingle();
-      if (brokerError) throw brokerError;
-      if (!broker || broker.platform_access_status !== "ACTIVE") {
+      if (parentError) throw parentError;
+      if (!parentBroker || parentBroker.platform_access_status !== "ACTIVE") {
         return respond(403, { success: false, error: "BROKER_ACCOUNT_SUSPENDED" });
       }
-      brokerId = broker.id;
+
+      brokerId = parentBroker.id;
       teamMemberId = member.id;
       canCreateMissions = member.can_create_missions === true;
+    } else {
+      const { data: principal, error: principalError } = await admin
+        .from("brokers")
+        .select("id, platform_access_status")
+        .eq("auth_user_id", user.id)
+        .maybeSingle();
+      if (principalError) throw principalError;
+      if (!principal) return respond(403, { success: false, error: "BROKER_IDENTITY_NOT_FOUND" });
+      if (principal.platform_access_status !== "ACTIVE") {
+        return respond(403, { success: false, error: "BROKER_ACCOUNT_SUSPENDED" });
+      }
+      brokerId = principal.id;
+      canCreateMissions = true;
     }
 
     if (!brokerId || !canCreateMissions) {
