@@ -92,6 +92,11 @@ export const VipEscrowIframe: React.FC<VipEscrowIframeProps> = ({
           throw new Error(payload?.error || 'Broker access could not be verified for the VIP portal.');
         }
 
+        // Do not deliver a ticket if the broker signed out or switched accounts
+        // while the server was issuing it. Any undelivered ticket expires unused.
+        const { data: { session: currentSession } } = await supabase.auth.getSession();
+        if (!currentSession?.user?.id || currentSession.user.id !== session.user.id) return;
+
         source?.postMessage(
           { type: '15D_BROKER_MISSION_TICKET', ticket: payload.ticket },
           portalOrigin,
@@ -102,7 +107,25 @@ export const VipEscrowIframe: React.FC<VipEscrowIframeProps> = ({
     };
 
     window.addEventListener('message', handleVipReady);
-    return () => window.removeEventListener('message', handleVipReady);
+
+    const notifyVipFrames = (type: '15D_BROKER_LOGOUT' | '15D_BROKER_SESSION_REFRESH') => {
+      [iframeRef.current, fullscreenIframeRef.current].forEach((frame) => {
+        frame?.contentWindow?.postMessage({ type }, portalOrigin);
+      });
+    };
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_OUT') {
+        notifyVipFrames('15D_BROKER_LOGOUT');
+      } else if (session && (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED')) {
+        notifyVipFrames('15D_BROKER_SESSION_REFRESH');
+      }
+    });
+
+    return () => {
+      window.removeEventListener('message', handleVipReady);
+      subscription.unsubscribe();
+    };
   }, []);
 
 
