@@ -241,6 +241,24 @@ $function$;
 REVOKE ALL ON FUNCTION public.attribute_mission_to_broker(text, uuid, uuid, uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.attribute_mission_to_broker(text, uuid, uuid, uuid) TO service_role;
 
+-- Broker access audit is append-only, including for service-role application paths.
+CREATE OR REPLACE FUNCTION public.prevent_broker_access_audit_mutation()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public
+AS $function$
+BEGIN
+  RAISE EXCEPTION 'BROKER_ACCESS_AUDIT_APPEND_ONLY';
+END;
+$function$;
+
+DROP TRIGGER IF EXISTS trg_broker_access_audit_append_only ON public.broker_access_audit;
+CREATE TRIGGER trg_broker_access_audit_append_only
+BEFORE UPDATE OR DELETE ON public.broker_access_audit
+FOR EACH ROW EXECUTE FUNCTION public.prevent_broker_access_audit_mutation();
+
+REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.broker_access_audit FROM PUBLIC, anon, authenticated, service_role;
+
 -- Ticket redemption atomically marks a ticket as used and records its audit event.
 -- A concurrent replay cannot redeem the same ticket twice.
 CREATE OR REPLACE FUNCTION public.redeem_broker_mission_launch_ticket(
