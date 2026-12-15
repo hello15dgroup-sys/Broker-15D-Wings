@@ -171,31 +171,31 @@ async function startServer() {
       let brokerId: string | null = null;
       let teamMemberId: string | null = null;
       let canCreateMissions = false;
-      const { data: principal, error: principalError } = await supabaseAdmin
-        .from('brokers').select('id, platform_access_status')
-        .eq('auth_user_id', user.id).maybeSingle();
-      if (principalError) throw principalError;
 
-      if (principal) {
-        if (principal.platform_access_status !== 'ACTIVE') {
-          return respond(403, { success: false, error: 'BROKER_ACCOUNT_SUSPENDED' });
-        }
-        brokerId = principal.id;
-        canCreateMissions = true;
-      } else {
-        const { data: members, error: memberError } = await supabaseAdmin
-          .from('broker_team_members').select('id, broker_id, is_active, member_status, can_create_missions')
-          .eq('auth_user_id', user.id).limit(2);
-        if (memberError) throw memberError;
-        if (!members || members.length !== 1) {
-          return respond(403, { success: false, error: members?.length ? 'BROKER_MEMBERSHIP_SELECTION_REQUIRED' : 'BROKER_TEAM_MEMBERSHIP_INACTIVE' });
-        }
+      // Match the production Worker: organisation membership takes precedence
+      // over any legacy broker principal and cannot fall through when inactive.
+      const { data: members, error: memberError } = await supabaseAdmin
+        .from('broker_team_members')
+        .select('id, broker_id, is_active, member_status, can_create_missions, password_set_at')
+        .eq('auth_user_id', user.id)
+        .limit(2);
+      if (memberError) throw memberError;
+
+      if (members && members.length > 1) {
+        return respond(403, { success: false, error: 'BROKER_MEMBERSHIP_SELECTION_REQUIRED' });
+      }
+
+      if (members?.length === 1) {
         const member = members[0];
         if (!member.is_active || member.member_status !== 'ACTIVE') {
           return respond(403, { success: false, error: 'BROKER_TEAM_MEMBERSHIP_INACTIVE' });
         }
+        if (!member.password_set_at) {
+          return respond(403, { success: false, error: 'BROKER_EMPLOYEE_PASSWORD_SETUP_REQUIRED' });
+        }
         const { data: broker, error: brokerError } = await supabaseAdmin
-          .from('brokers').select('id, platform_access_status').eq('id', member.broker_id).maybeSingle();
+          .from('brokers').select('id, platform_access_status')
+          .eq('id', member.broker_id).maybeSingle();
         if (brokerError) throw brokerError;
         if (!broker || broker.platform_access_status !== 'ACTIVE') {
           return respond(403, { success: false, error: 'BROKER_ACCOUNT_SUSPENDED' });
@@ -203,6 +203,17 @@ async function startServer() {
         brokerId = broker.id;
         teamMemberId = member.id;
         canCreateMissions = member.can_create_missions === true;
+      } else {
+        const { data: principal, error: principalError } = await supabaseAdmin
+          .from('brokers').select('id, platform_access_status')
+          .eq('auth_user_id', user.id).maybeSingle();
+        if (principalError) throw principalError;
+        if (!principal) return respond(403, { success: false, error: 'BROKER_IDENTITY_NOT_FOUND' });
+        if (principal.platform_access_status !== 'ACTIVE') {
+          return respond(403, { success: false, error: 'BROKER_ACCOUNT_SUSPENDED' });
+        }
+        brokerId = principal.id;
+        canCreateMissions = true;
       }
 
       if (!brokerId || !canCreateMissions) {
