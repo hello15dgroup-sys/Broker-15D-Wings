@@ -721,86 +721,85 @@ export default function BrokerPortal() {
       const authId = session.user.id;
       const email = session.user.email || "";
 
-      // Resolve the human login identity first. An employee inherits the parent
-      // broker organisation; their email must never be used to claim a broker row.
-      let { data: broker } = await supabase
-        .from("brokers")
-        .select("*")
-        .eq("auth_user_id", authId)
-        .maybeSingle();
-
+      // Resolve organisation membership first. A team employee must never
+      // fall through to an individual broker profile, even if a legacy shadow row exists.
+      let broker: any = null;
       let teamMembership: any = null;
-      if (!broker) {
-        const { data: memberships, error: membershipError } = await supabase
-          .from("broker_team_members")
-          .select("id, broker_id, is_active, member_status, team_admin, can_create_missions")
-          .eq("auth_user_id", authId)
-          .limit(2);
-        if (membershipError) throw membershipError;
-        if (memberships && memberships.length > 1) {
+      const { data: memberships, error: membershipError } = await supabase
+        .from("broker_team_members")
+        .select("id, broker_id, is_active, member_status, team_admin, can_create_missions")
+        .eq("auth_user_id", authId)
+        .limit(2);
+      if (membershipError) throw membershipError;
+
+      if (memberships && memberships.length > 1) {
+        setSessionVerified(false);
+        await supabase.auth.signOut();
+        setAuthError("This login is linked to more than one broker organisation. Contact 15D Operations to resolve the account assignment.");
+        return;
+      }
+
+      if (memberships?.length === 1) {
+        teamMembership = memberships[0];
+
+        if (teamMembership.member_status === "INVITED") {
+          const activationResponse = await fetch("/api/broker/team", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${session.access_token}`,
+            },
+            cache: "no-store",
+            body: JSON.stringify({ action: "activate_invitation" }),
+          });
+          const activationPayload = await activationResponse.json().catch(() => ({}));
+          if (!activationResponse.ok || !activationPayload?.success) {
+            setSessionVerified(false);
+            await supabase.auth.signOut();
+            setAuthError("Your organisation invitation has not been verified or activated. Use the invitation email, then sign in again.");
+            return;
+          }
+          const { data: refreshedMemberships, error: refreshError } = await supabase
+            .from("broker_team_members")
+            .select("id, broker_id, is_active, member_status, team_admin, can_create_missions")
+            .eq("auth_user_id", authId)
+            .limit(2);
+          if (refreshError || refreshedMemberships?.length !== 1) {
+            setSessionVerified(false);
+            await supabase.auth.signOut();
+            setAuthError("The organisation membership could not be confirmed. Contact 15D Operations.");
+            return;
+          }
+          teamMembership = refreshedMemberships[0];
+        }
+
+        if (teamMembership.member_status !== "ACTIVE" || !teamMembership.is_active) {
           setSessionVerified(false);
-          sessionStorage.removeItem("broker_verified");
           await supabase.auth.signOut();
-          setAuthError("This login is linked to more than one broker organisation. Contact 15D Operations to resolve the account assignment.");
+          setAuthError("Your broker organisation access is inactive. Contact your organisation administrator.");
           return;
         }
-        if (memberships?.length === 1) {
-          teamMembership = memberships[0];
 
-          if (teamMembership.member_status === "INVITED") {
-            const activationResponse = await fetch("/api/broker/team", {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                Authorization: `Bearer ${session.access_token}`,
-              },
-              cache: "no-store",
-              body: JSON.stringify({ action: "activate_invitation" }),
-            });
-            const activationPayload = await activationResponse.json().catch(() => ({}));
-            if (!activationResponse.ok || !activationPayload?.success) {
-              setSessionVerified(false);
-              await supabase.auth.signOut();
-              setAuthError("Your organisation invitation has not been verified or activated. Use the invitation email, then sign in again.");
-              return;
-            }
-            const { data: refreshedMemberships, error: refreshError } = await supabase
-              .from("broker_team_members")
-              .select("id, broker_id, is_active, member_status, team_admin, can_create_missions")
-              .eq("auth_user_id", authId)
-              .limit(2);
-            if (refreshError || refreshedMemberships?.length !== 1) {
-              setSessionVerified(false);
-              await supabase.auth.signOut();
-              setAuthError("The organisation membership could not be confirmed. Contact 15D Operations.");
-              return;
-            }
-            teamMembership = refreshedMemberships[0];
-          }
-
-          if (
-            teamMembership.member_status !== "ACTIVE" ||
-            !teamMembership.is_active
-          ) {
-            setSessionVerified(false);
-            await supabase.auth.signOut();
-            setAuthError("Your broker organisation access is inactive. Contact your organisation administrator.");
-            return;
-          }
-
-          const { data: parentBroker, error: parentError } = await supabase
-            .from("brokers")
-            .select("*")
-            .eq("id", teamMembership.broker_id)
-            .maybeSingle();
-          if (parentError || !parentBroker || parentBroker.platform_access_status !== "ACTIVE") {
-            setSessionVerified(false);
-            await supabase.auth.signOut();
-            setAuthError("The broker organisation is unavailable or suspended by 15D.");
-            return;
-          }
-          broker = parentBroker;
+        const { data: parentBroker, error: parentError } = await supabase
+          .from("brokers")
+          .select("*")
+          .eq("id", teamMembership.broker_id)
+          .maybeSingle();
+        if (parentError || !parentBroker || parentBroker.platform_access_status !== "ACTIVE") {
+          setSessionVerified(false);
+          await supabase.auth.signOut();
+          setAuthError("The broker organisation is unavailable or suspended by 15D.");
+          return;
         }
+        broker = parentBroker;
+      } else {
+        const { data: principalBroker, error: principalError } = await supabase
+          .from("brokers")
+          .select("*")
+          .eq("auth_user_id", authId)
+          .maybeSingle();
+        if (principalError) throw principalError;
+        broker = principalBroker;
       }
 
       if (!broker && !teamMembership && email) {
