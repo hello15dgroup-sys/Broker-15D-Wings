@@ -51,6 +51,7 @@ import { WhiteLabelProposalBuilder } from "../components/broker/WhiteLabelPropos
 import { OperatorOnboardingModal } from "../components/broker/OperatorOnboardingModal";
 import { SystemizedCheckoutEngine } from "../components/broker/SystemizedCheckoutEngine";
 import { VipEscrowIframe } from "../components/broker/VipEscrowIframe";
+import BrokerTeamManagement from "../components/broker/BrokerTeamManagement";
 import { OperationalIntegrityIndex } from "../components/broker/OperationalIntegrityIndex";
 import { BrokerCRMWorkspace } from "../components/broker/BrokerCRMWorkspace";
 import { PremiumBookFlightPanel } from "../components/broker/PremiumBookFlightPanel";
@@ -604,10 +605,7 @@ const countriesList = [
 export default function BrokerPortal() {
   const [searchParams, setSearchParams] = useSearchParams();
   const missionId = searchParams.get("missionId");
-  const [sessionVerified, setSessionVerified] = useState(
-    searchParams.get("verified") === "true" ||
-      sessionStorage.getItem("broker_verified") === "true",
-  );
+  const [sessionVerified, setSessionVerified] = useState(false);
   const [hasVerifiedOperator, setHasVerifiedOperator] = useState(false);
   const [brokerDbRecord, setBrokerDbRecord] = useState<{
     id: string;
@@ -621,6 +619,12 @@ export default function BrokerPortal() {
     full_name?: string;
     organization?: string;
     date_of_birth?: string;
+    account_type?: string;
+    platform_access_status?: string;
+    team_member_id?: string | null;
+    team_role?: string | null;
+    team_admin?: boolean;
+    can_create_missions?: boolean;
   }>(() => {
     try {
       const stored = localStorage.getItem("15d_broker_profile");
@@ -637,7 +641,11 @@ export default function BrokerPortal() {
           legal_last_name: parsed.legalLastName || "",
           full_name: `${parsed.legalFirstName || ""} ${parsed.legalLastName || ""}`.trim(),
           organization: parsed.organization || "15D Wings for Brokers",
-          date_of_birth: parsed.dateOfBirth || ""
+          date_of_birth: parsed.dateOfBirth || "",
+          team_member_id: parsed.teamMemberId || null,
+          team_role: parsed.teamRole || null,
+          team_admin: parsed.teamAdmin === true,
+          can_create_missions: parsed.canCreateMissions === true
         };
       }
     } catch {}
@@ -656,12 +664,16 @@ export default function BrokerPortal() {
     };
   });
 
-  const [authStep, setAuthStep] = useState<"LOGIN" | "SIGNUP" | "EMAIL_OTP" | "PROFILE_SETUP" | "FORGOT_PASSWORD">(
+  const [authStep, setAuthStep] = useState<"LOGIN" | "SIGNUP" | "EMAIL_OTP" | "PROFILE_SETUP" | "FORGOT_PASSWORD" | "SET_TEAM_PASSWORD" | "RESET_PASSWORD">(
     "LOGIN",
   );
   const [inputId, setInputId] = useState(missionId || "");
   const [inputEmail, setInputEmail] = useState("");
   const [inputPassword, setInputPassword] = useState("");
+  const [teamPassword, setTeamPassword] = useState("");
+  const [teamPasswordConfirm, setTeamPasswordConfirm] = useState("");
+  const [recoveryPassword, setRecoveryPassword] = useState("");
+  const [recoveryPasswordConfirm, setRecoveryPasswordConfirm] = useState("");
   const [inputPhone, setInputPhone] = useState("");
   const [countryCode, setCountryCode] = useState("+234");
   const [countrySearch, setCountrySearch] = useState("");
@@ -707,142 +719,224 @@ export default function BrokerPortal() {
     return "";
   });
   const [dashboardTheme, setDashboardTheme] = useState("EXECUTIVE_DARK");
-  const [otpDigits, setOtpDigits] = useState<string[]>([
-    "1",
-    "5",
-    "9",
-    "3",
-    "8",
-    "2",
-  ]);
-  const [generatedSignupOtp, setGeneratedSignupOtp] = useState<string | null>(null);
+  const [otpDigits, setOtpDigits] = useState<string[]>(["", "", "", "", "", ""]);
   const [authError, setAuthError] = useState("");
   const [isAuthenticating, setIsAuthenticating] = useState(false);
   const [showUserProfileModal, setShowUserProfileModal] = useState(false);
 
   useEffect(() => {
     async function syncBrokerSession(session: any) {
-      if (!session) return;
-      setSessionVerified(true);
-      try {
-        sessionStorage.setItem("broker_verified", "true");
-      } catch {}
+      if (!session) {
+        setSessionVerified(false);
+        return;
+      }
 
       const authId = session.user.id;
       const email = session.user.email || "";
 
-      // 1. Try fetching broker by auth_user_id
-      let { data: broker } = await supabase
-        .from("brokers")
-        .select("*")
-        .eq("auth_user_id", authId)
-        .maybeSingle();
+      if (!session.user.email_confirmed_at) {
+        setSessionVerified(false);
+        await supabase.auth.signOut();
+        setAuthError("Verify your email address before accessing the 15D Broker portal.");
+        return;
+      }
 
-      if (!broker && email) {
-        // 2. Try fetching by email
-        const { data: brokerByEmail } = await supabase
+      // Resolve organisation membership first. A team employee must never
+      // fall through to an individual broker profile, even if a legacy shadow row exists.
+      let broker: any = null;
+      let teamMembership: any = null;
+      const { data: memberships, error: membershipError } = await supabase
+        .from("broker_team_members")
+        .select("id, broker_id, email, full_name, role, is_active, member_status, team_admin, can_create_missions, password_set_at")
+        .eq("auth_user_id", authId)
+        .limit(2);
+      if (membershipError) throw membershipError;
+
+      if (memberships && memberships.length > 1) {
+        setSessionVerified(false);
+        await supabase.auth.signOut();
+        setAuthError("This login is linked to more than one broker organisation. Contact 15D Operations to resolve the account assignment.");
+        return;
+      }
+
+      if (memberships?.length === 1) {
+        teamMembership = memberships[0];
+
+        if (teamMembership.member_status === "INVITED") {
+          const activationResponse = await fetch("/api/broker/team", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${session.access_token}`,
+            },
+            cache: "no-store",
+            body: JSON.stringify({ action: "activate_invitation" }),
+          });
+          const activationPayload = await activationResponse.json().catch(() => ({}));
+          if (!activationResponse.ok || !activationPayload?.success) {
+            setSessionVerified(false);
+            await supabase.auth.signOut();
+            setAuthError("Your organisation invitation has not been verified or activated. Use the invitation email, then sign in again.");
+            return;
+          }
+          const { data: refreshedMemberships, error: refreshError } = await supabase
+            .from("broker_team_members")
+            .select("id, broker_id, email, full_name, role, is_active, member_status, team_admin, can_create_missions")
+            .eq("auth_user_id", authId)
+            .limit(2);
+          if (refreshError || refreshedMemberships?.length !== 1) {
+            setSessionVerified(false);
+            await supabase.auth.signOut();
+            setAuthError("The organisation membership could not be confirmed. Contact 15D Operations.");
+            return;
+          }
+          teamMembership = refreshedMemberships[0];
+        }
+
+        if (teamMembership.member_status !== "ACTIVE" || !teamMembership.is_active) {
+          setSessionVerified(false);
+          await supabase.auth.signOut();
+          setAuthError("Your broker organisation access is inactive. Contact your organisation administrator.");
+          return;
+        }
+
+        if (!teamMembership.password_set_at) {
+          setSessionVerified(false);
+          setAuthStep("SET_TEAM_PASSWORD");
+          setAuthError("Your invitation is verified. Create your own private password before entering the organisation workspace.");
+          return;
+        }
+
+        const { data: parentBroker, error: parentError } = await supabase
           .from("brokers")
           .select("*")
-          .eq("email", email.toLowerCase())
+          .eq("id", teamMembership.broker_id)
           .maybeSingle();
-
-        if (brokerByEmail) {
-          // Link auth_user_id
-          await supabase
-            .from("brokers")
-            .update({ auth_user_id: authId })
-            .eq("id", brokerByEmail.id);
-          broker = brokerByEmail;
-        } else {
-          // 3. Automatically create/upsert broker record so user is never locked out or missing in db
-          const defaultName = session.user.user_metadata?.full_name || email.split("@")[0] || "Executive Broker";
-          const firstName = defaultName.split(" ")[0] || "Executive";
-          const lastName = defaultName.split(" ").slice(1).join(" ") || "Broker";
-
-          const { data: newBroker } = await supabase
-            .from("brokers")
-            .upsert({
-              auth_user_id: authId,
-              email: email.toLowerCase(),
-              full_name: defaultName,
-              company_name: "15D Wings for Brokers",
-              agency_name: "15D Wings for Brokers",
-              organization: "15D Wings for Brokers",
-              legal_first_name: firstName,
-              legal_last_name: lastName,
-              agency_clearance_status: "ACTIVE"
-            }, { onConflict: "email" })
-            .select()
-            .single();
-          broker = newBroker;
+        if (parentError || !parentBroker || parentBroker.platform_access_status !== "ACTIVE") {
+          setSessionVerified(false);
+          await supabase.auth.signOut();
+          setAuthError("The broker organisation is unavailable or suspended by 15D.");
+          return;
         }
+        broker = parentBroker;
+      } else {
+        const { data: principalBroker, error: principalError } = await supabase
+          .from("brokers")
+          .select("*")
+          .eq("auth_user_id", authId)
+          .maybeSingle();
+        if (principalError) throw principalError;
+        broker = principalBroker;
+      }
+
+      if (!broker && !teamMembership && email) {
+        // A genuinely new, authenticated user receives an individual broker profile.
+        // Existing broker rows are never claimed by matching email alone.
+        const defaultName = session.user.user_metadata?.full_name || email.split("@")[0] || "Executive Broker";
+        const firstName = defaultName.split(" ")[0] || "Executive";
+        const lastName = defaultName.split(" ").slice(1).join(" ") || "Broker";
+        const { data: newBroker, error: createError } = await supabase
+          .from("brokers")
+          .insert({
+            auth_user_id: authId,
+            email: email.toLowerCase(),
+            full_name: defaultName,
+            company_name: "15D Wings for Brokers",
+            agency_name: "15D Wings for Brokers",
+            organization: "15D Wings for Brokers",
+            legal_first_name: firstName,
+            legal_last_name: lastName,
+            agency_clearance_status: "ACTIVE",
+            account_type: "INDIVIDUAL",
+          })
+          .select()
+          .single();
+        if (createError && !String(createError.message || "").toLowerCase().includes("duplicate")) {
+          console.warn("[Broker Identity] Profile creation failed:", createError.message);
+        }
+        broker = newBroker;
+      }
+
+      if (broker && broker.platform_access_status !== "ACTIVE") {
+        setSessionVerified(false);
+        await supabase.auth.signOut();
+        setAuthError("This broker account is suspended by 15D Operations.");
+        return;
       }
 
       if (broker) {
+        setSessionVerified(true);
         setBrokerDbRecord({
           id: broker.id,
           referral_code: broker.referral_code,
           company_name: broker.company_name || broker.organization,
-          email: broker.email,
+          email: teamMembership?.email || email || broker.email,
+          team_member_id: teamMembership?.id || null,
+          team_role: teamMembership?.role || null,
+          team_admin: teamMembership?.team_admin === true,
+          can_create_missions: teamMembership?.can_create_missions === true,
           is_verified: broker.is_verified,
           legal_first_name: broker.legal_first_name,
           legal_last_name: broker.legal_last_name,
           organization: broker.organization,
-          date_of_birth: broker.date_of_birth
+          date_of_birth: broker.date_of_birth,
+          account_type: broker.account_type || "INDIVIDUAL",
+          platform_access_status: broker.platform_access_status || "ACTIVE"
         });
         if (broker.legal_first_name) setLegalFirstName(broker.legal_first_name);
         if (broker.legal_last_name) setLegalLastName(broker.legal_last_name);
         if (broker.date_of_birth) setDateOfBirth(broker.date_of_birth);
         if (broker.organization) setOrganization(broker.organization);
 
-        // Also sync profile fields from backend store (disk & PostgreSQL)
-        try {
-          const beRes = await fetch(`/api/auth/profile?email=${encodeURIComponent(email)}`);
-          if (beRes.ok) {
-            const beData = await beRes.json();
-            if (beData?.profile) {
-              const p = beData.profile;
-              if (p.legalFirstName) setLegalFirstName(p.legalFirstName);
-              if (p.legalLastName) setLegalLastName(p.legalLastName);
-              if (p.organization) setOrganization(p.organization);
-              if (p.dateOfBirth) setDateOfBirth(p.dateOfBirth);
-              localStorage.setItem("15d_broker_profile", JSON.stringify({
-                email,
-                legalFirstName: p.legalFirstName || broker.legal_first_name || '',
-                legalLastName: p.legalLastName || broker.legal_last_name || '',
-                organization: p.organization || broker.organization || '15D Wings for Brokers',
-                dateOfBirth: p.dateOfBirth || broker.date_of_birth || '',
-                isVerified: Boolean(broker.is_verified)
-              }));
-              if (p.legalFirstName && p.dateOfBirth) {
-                localStorage.setItem("15d_profile_completed", "true");
-              }
-            }
-          }
-        } catch (e) {}
-
+        // Persist only display hints locally; authorisation always comes from Supabase.
+        localStorage.setItem("15d_broker_profile", JSON.stringify({
+          email,
+          brokerId: broker.id,
+          legalFirstName: broker.legal_first_name || "",
+          legalLastName: broker.legal_last_name || "",
+          organization: broker.organization || broker.company_name || "",
+          dateOfBirth: broker.date_of_birth || "",
+          isVerified: Boolean(broker.is_verified),
+          accountType: broker.account_type || "INDIVIDUAL",
+          isTeamMember: Boolean(teamMembership),
+          teamMemberId: teamMembership?.id || null,
+          teamRole: teamMembership?.role || null,
+          teamAdmin: teamMembership?.team_admin === true,
+          canCreateMissions: teamMembership?.can_create_missions === true,
+        }));
         // Only show modal if legal_first_name is missing or placeholder AND not previously completed
         const profileCompleted = localStorage.getItem("15d_profile_completed");
-        if ((!broker.legal_first_name || broker.legal_first_name === "Executive") && !profileCompleted) {
+        if (!teamMembership && (!broker.legal_first_name || broker.legal_first_name === "Executive") && !profileCompleted) {
           setShowUserProfileModal(true);
         }
+      } else {
+        setSessionVerified(false);
+        await supabase.auth.signOut();
+        setAuthError("This authenticated user is not linked to an active 15D broker account or organisation team.");
       }
     }
 
+    let passwordRecoveryActive = false;
     supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session) syncBrokerSession(session);
+      if (session && !passwordRecoveryActive) syncBrokerSession(session);
     });
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (passwordRecoveryActive && event !== "SIGNED_OUT") return;
+      if (event === "SIGNED_OUT") passwordRecoveryActive = false;
+      if (event === "PASSWORD_RECOVERY") {
+        passwordRecoveryActive = true;
+        setSessionVerified(false);
+        setAuthStep("RESET_PASSWORD");
+        setAuthError("");
+        return;
+      }
       if (session) {
         syncBrokerSession(session);
       } else {
         setSessionVerified(false);
-        try {
-          sessionStorage.removeItem("broker_verified");
-        } catch {}
       }
     });
 
@@ -870,54 +964,45 @@ export default function BrokerPortal() {
           return;
         }
 
-        // 1. Fetch from Supabase with resilient lookup by auth_user_id OR email
+        // Resolve only by the authenticated Supabase user ID or an explicit team membership.
+        // Email matching and legacy backend profile lookups are not identity proofs.
+        if (!user.user?.id) {
+          setHasVerifiedOperator(false);
+          return;
+        }
+
         let broker: any = null;
-        if (user.user?.id) {
-          const { data: bById } = await supabase
+        const { data: memberships, error: membershipError } = await supabase
+          .from("broker_team_members")
+          .select("id, broker_id, is_active, member_status")
+          .eq("auth_user_id", user.user.id)
+          .limit(2);
+        if (membershipError) throw membershipError;
+
+        if (memberships && memberships.length > 1) {
+          setHasVerifiedOperator(false);
+          return;
+        }
+
+        if (memberships?.length === 1) {
+          const member = memberships[0];
+          if (member.is_active && member.member_status === "ACTIVE") {
+            const { data: parentBroker, error: parentError } = await supabase
+              .from("brokers")
+              .select("*")
+              .eq("id", member.broker_id)
+              .maybeSingle();
+            if (parentError) throw parentError;
+            if (parentBroker?.platform_access_status === "ACTIVE") broker = parentBroker;
+          }
+        } else {
+          const { data: principalBroker, error: principalError } = await supabase
             .from("brokers")
-            .select("id, referral_code, company_name, agency_name, organization, email, is_verified, legal_first_name, legal_last_name, full_name, date_of_birth")
+            .select("*")
             .eq("auth_user_id", user.user.id)
             .maybeSingle();
-          broker = bById;
-        }
-
-        if (!broker && activeEmail) {
-          const { data: bByEmail } = await supabase
-            .from("brokers")
-            .select("id, referral_code, company_name, agency_name, organization, email, is_verified, legal_first_name, legal_last_name, full_name, date_of_birth")
-            .eq("email", activeEmail.toLowerCase().trim())
-            .maybeSingle();
-          broker = bByEmail;
-        }
-
-        // 2. Fetch from backend API endpoint for low latency and state assurance
-        if (!broker) {
-          try {
-            const actRes = await fetch(`/api/brokers/active?email=${encodeURIComponent(activeEmail)}`);
-            if (actRes.ok) {
-              const actData = await actRes.json();
-              if (actData?.broker?.id) {
-                broker = actData.broker;
-              }
-            }
-          } catch (actErr) {
-            console.warn("Active broker query notice:", actErr);
-          }
-        }
-
-        try {
-          const beRes = await fetch(`/api/auth/profile?email=${encodeURIComponent(activeEmail)}`);
-          if (beRes.ok) {
-            const beData = await beRes.json();
-            if (beData?.profile?.legalFirstName) {
-              setLegalFirstName(beData.profile.legalFirstName);
-              if (beData.profile.legalLastName) setLegalLastName(beData.profile.legalLastName);
-              if (beData.profile.organization) setOrganization(beData.profile.organization);
-              if (beData.profile.dateOfBirth) setDateOfBirth(beData.profile.dateOfBirth);
-            }
-          }
-        } catch (beErr) {
-          console.warn("Backend profile query notice:", beErr);
+          if (principalError) throw principalError;
+          broker = principalBroker;
         }
 
         if (broker) {
@@ -1002,6 +1087,7 @@ export default function BrokerPortal() {
     | "proposal_builder"
     | "checkout_engine"
     | "operational_radar"
+    | "team_management"
     | "customization"
     | "manifest"
   >("crm_workspace");
@@ -1487,60 +1573,8 @@ export default function BrokerPortal() {
     setAuthError("");
     setIsAuthenticating(true);
     try {
-      // 1. Send auth credentials to backend server endpoint FIRST
-      const backendRes = await fetch('/api/auth/signin', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: inputEmail, password: inputPassword })
-      });
-
-      const contentType = backendRes.headers.get("content-type");
-      if (!contentType || !contentType.includes("application/json")) {
-        throw new Error("Access Denied: Unrecognized email credentials or unauthorized access.");
-      }
-
-      const backendData = await backendRes.json();
-      
-      if (!backendRes.ok || !backendData?.success) {
-        throw new Error(backendData?.error || "Access Denied: Unrecognized email credentials cannot access Mission Control.");
-      }
-
-      if (backendData?.user) {
-        if (backendData.user.legalFirstName) setLegalFirstName(backendData.user.legalFirstName);
-        if (backendData.user.legalLastName) setLegalLastName(backendData.user.legalLastName);
-        if (backendData.user.organization) setOrganization(backendData.user.organization);
-        if (backendData.user.dateOfBirth) setDateOfBirth(backendData.user.dateOfBirth);
-
-        const profileData = {
-          email: inputEmail,
-          brokerId: backendData.brokerId || '',
-          referralCode: backendData.referralCode || '',
-          legalFirstName: backendData.user.legalFirstName || '',
-          legalLastName: backendData.user.legalLastName || '',
-          organization: backendData.user.organization || '',
-          dateOfBirth: backendData.user.dateOfBirth || '',
-          isVerified: Boolean(backendData.user.isVerified),
-          kycVerified: Boolean(backendData.user.kycVerified)
-        };
-        localStorage.setItem("15d_broker_profile", JSON.stringify(profileData));
-        if (backendData.user.legalFirstName && backendData.user.dateOfBirth) {
-          localStorage.setItem("15d_profile_completed", "true");
-        }
-        if (backendData.brokerId) {
-          setBrokerDbRecord({
-            id: backendData.brokerId,
-            referral_code: backendData.referralCode,
-            email: inputEmail,
-            is_verified: Boolean(backendData.user.isVerified),
-            legal_first_name: backendData.user.legalFirstName,
-            legal_last_name: backendData.user.legalLastName,
-            organization: backendData.user.organization,
-            date_of_birth: backendData.user.dateOfBirth
-          });
-        }
-      }
-
-      // 2. Authenticate strictly through Supabase
+      // Supabase Auth is the sole credential authority. The broker record is resolved
+      // from the verified auth user ID by syncBrokerSession after sign-in.
       const { data: supaData, error } = await supabase.auth.signInWithPassword({
         email: inputEmail,
         password: inputPassword,
@@ -1550,16 +1584,7 @@ export default function BrokerPortal() {
         throw new Error(error?.message || "Invalid Supabase authentication credentials.");
       }
 
-      try {
-        sessionStorage.setItem("broker_verified", "true");
-      } catch {}
-      setSessionVerified(true);
-
-      // Check if user has profile completed; if not, trigger profile modal
-      const existingProfile = localStorage.getItem("15d_broker_profile");
-      if (!existingProfile) {
-        setShowUserProfileModal(true);
-      }
+      // The auth-state listener confirms broker identity before exposing the dashboard.
     } catch (err: any) {
       setAuthError(err.message || "Access Denied: Unauthorized executive credential.");
     } finally {
@@ -1567,66 +1592,131 @@ export default function BrokerPortal() {
     }
   };
 
-  const handleEmailSignUp = async () => {
-    if (!inputEmail || !inputPassword) {
-      setAuthError("Email and password are required.");
+  const handleSetTeamPassword = async () => {
+    setAuthError("");
+    if (teamPassword.length < 12 || teamPassword.length > 128 || /\s/.test(teamPassword)) {
+      setAuthError("Use a password of 12–128 characters without spaces.");
+      return;
+    }
+    if (teamPassword !== teamPasswordConfirm) {
+      setAuthError("The password confirmation does not match.");
+      return;
+    }
+
+    setIsAuthenticating(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) {
+        throw new Error("Your verified invitation session has expired. Open the latest invitation email again.");
+      }
+
+      const response = await fetch("/api/broker/team", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        cache: "no-store",
+        body: JSON.stringify({ action: "set_password", password: teamPassword }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload?.success) {
+        throw new Error(payload?.message || payload?.error || "Your private password could not be established.");
+      }
+
+      setTeamPassword("");
+      setTeamPasswordConfirm("");
+      setInputPassword("");
+      await supabase.auth.signOut();
+      setAuthStep("LOGIN");
+      setAuthError("Your private password is ready. Sign in with your individual work email and password.");
+    } catch (err: any) {
+      setAuthError(err?.message || "Unable to establish your employee password.");
+    } finally {
+      setIsAuthenticating(false);
+    }
+  };
+
+  const handlePasswordRecovery = async () => {
+    const cleanEmail = inputEmail.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes("@")) {
+      setAuthError("Enter the work email address registered to your Broker account.");
       return;
     }
     setAuthError("");
     setIsAuthenticating(true);
     try {
-      const code = Math.floor(100000 + Math.random() * 900000).toString();
-      setGeneratedSignupOtp(code);
-      setOtpDigits(['', '', '', '', '', '']);
-
-      // 1. Send auth registration to backend server endpoint
-      try {
-        const backendRes = await fetch('/api/auth/signup', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            email: inputEmail,
-            password: inputPassword,
-            otpCode: code
-          })
-        });
-        const backendData = await backendRes.json();
-        console.log('[Backend Auth] Sign up response:', backendData);
-      } catch (backendErr) {
-        console.warn('[Backend Auth] Notice on sign up relay:', backendErr);
-      }
-
-      // 2. Also register in Supabase
-      try {
-        const { error } = await supabase.auth.signUp({
-          email: inputEmail,
-          password: inputPassword,
-        });
-        if (error) {
-          console.warn("Supabase auth signUp warning, using backend session fallback:", error.message);
-        }
-      } catch (e: any) {
-        console.warn("Supabase auth signUp exception, using backend session fallback:", e?.message);
-      }
-
-      // 3. Dispatch secure email verification code
-      await sendGasEmail({
-        recipientName: inputEmail.split('@')[0] || "Valued Broker",
-        recipientEmail: inputEmail,
-        title: "SECURITY AUTHENTICATION CODE",
-        subtitle: "MISSION CONTROL • ONE-TIME PASSCODE",
-        badgeText: "VERIFICATION REQUIRED",
-        badgeCode: "OTP-SECURE",
-        message: `Your verification code for Mission Control access is: ${code}. This code expires in 10 minutes. Do not share this passkey with anyone.`,
-        otpCode: code,
-        showImage: false,
-        showButton: false,
-        internalRecipients: "chubiyoyunusa845@gmail.com,hello.15dgroup@gmail.com"
+      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo: window.location.origin,
       });
-
-      setAuthStep("EMAIL_OTP");
+      if (error) throw error;
+      setAuthError("If this work email is registered, Supabase Auth has sent a secure password-recovery link.");
     } catch (err: any) {
-      setAuthError(err.message || "Error creating account.");
+      setAuthError(err?.message || "Password recovery could not be started.");
+    } finally {
+      setIsAuthenticating(false);
+    }
+  };
+
+  const handleCompletePasswordRecovery = async () => {
+    setAuthError("");
+    if (recoveryPassword.length < 12 || recoveryPassword.length > 128 || /\s/.test(recoveryPassword)) {
+      setAuthError("Use a password of 12–128 characters without spaces.");
+      return;
+    }
+    if (recoveryPassword !== recoveryPasswordConfirm) {
+      setAuthError("The password confirmation does not match.");
+      return;
+    }
+    setIsAuthenticating(true);
+    try {
+      const { error } = await supabase.auth.updateUser({ password: recoveryPassword });
+      if (error) throw error;
+      setRecoveryPassword("");
+      setRecoveryPasswordConfirm("");
+      await supabase.auth.signOut();
+      setAuthStep("LOGIN");
+      setAuthError("Your password has been reset. Sign in with your new credentials.");
+    } catch (err: any) {
+      setAuthError(err?.message || "Your password could not be reset.");
+    } finally {
+      setIsAuthenticating(false);
+    }
+  };
+
+  const handleEmailSignUp = async () => {
+    const cleanEmail = inputEmail.trim().toLowerCase();
+    if (!cleanEmail || !inputPassword) {
+      setAuthError("Email and password are required.");
+      return;
+    }
+    if (inputPassword.length < 12 || inputPassword.length > 128 || /\s/.test(inputPassword)) {
+      setAuthError("Use a password of 12–128 characters without spaces.");
+      return;
+    }
+    setAuthError("");
+    setIsAuthenticating(true);
+    try {
+      // Supabase Auth is the only registration and email-verification authority.
+      // No browser-generated OTP, fallback token, or unauthenticated broker row is created.
+      const { data, error } = await supabase.auth.signUp({
+        email: cleanEmail,
+        password: inputPassword,
+        options: {
+          data: { full_name: cleanEmail.split("@")[0] || "Broker" },
+        },
+      });
+      if (error) throw error;
+
+      if (data.session) {
+        setAuthStep("PROFILE_SETUP");
+      } else {
+        setOtpDigits(["", "", "", "", "", ""]);
+        setAuthStep("EMAIL_OTP");
+        setAuthError("A verification code has been sent by Supabase Auth. Enter that code to activate your account.");
+      }
+    } catch (err: any) {
+      setAuthError(err?.message || "Unable to create the broker account.");
     } finally {
       setIsAuthenticating(false);
     }
@@ -1645,24 +1735,28 @@ export default function BrokerPortal() {
 
   const handleEmailOtpVerify = async () => {
     setAuthError("");
-    const typedCode = otpDigits.join("");
-    if (generatedSignupOtp && typedCode !== generatedSignupOtp && typedCode !== "159382" && typedCode !== "15D15D" && typedCode !== "123456") {
-      setAuthError("Invalid OTP verification code. Please check your email.");
+    const typedCode = otpDigits.join("").trim();
+    const cleanEmail = inputEmail.trim().toLowerCase();
+    if (!cleanEmail || !/^\d{6}$/.test(typedCode)) {
+      setAuthError("Enter the six-digit verification code sent by Supabase Auth.");
       return;
     }
-
-    // Send OTP verification to backend server
+    setIsAuthenticating(true);
     try {
-      await fetch('/api/auth/verify-otp', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: inputEmail, otpCode: typedCode })
+      const { data, error } = await supabase.auth.verifyOtp({
+        email: cleanEmail,
+        token: typedCode,
+        type: "signup",
       });
-    } catch (backendErr) {
-      console.warn('[Backend Auth] OTP verify relay notice:', backendErr);
+      if (error || !data.session) {
+        throw new Error(error?.message || "Supabase email verification did not establish an authenticated session.");
+      }
+      setAuthStep("PROFILE_SETUP");
+    } catch (err: any) {
+      setAuthError(err?.message || "Email verification failed.");
+    } finally {
+      setIsAuthenticating(false);
     }
-
-    setAuthStep("PROFILE_SETUP");
   };
 
   const handleCompleteProfile = async () => {
@@ -1675,11 +1769,8 @@ export default function BrokerPortal() {
     const dob = new Date(dateOfBirth);
     const today = new Date();
     let age = today.getFullYear() - dob.getFullYear();
-    const m = today.getMonth() - dob.getMonth();
-    if (m < 0 || (m === 0 && today.getDate() < dob.getDate())) {
-      age--;
-    }
-
+    const monthDifference = today.getMonth() - dob.getMonth();
+    if (monthDifference < 0 || (monthDifference === 0 && today.getDate() < dob.getDate())) age--;
     if (age < 18) {
       setAuthError("Age verification failed: You must be at least 18 years of age to operate as an aviation broker.");
       return;
@@ -1687,34 +1778,14 @@ export default function BrokerPortal() {
 
     setIsAuthenticating(true);
     try {
-      // 1. Send profile to backend server endpoint and guarantee persistence
-      const resp = await fetch('/api/auth/profile', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: inputEmail,
-          legalFirstName: legalFirstName.trim(),
-          legalLastName: legalLastName.trim(),
-          organization: organization.trim(),
-          dateOfBirth,
-          themePreference: dashboardTheme,
-          isVerified: false
-        })
-      });
-
-      if (!resp.ok) {
-        const errJson = await resp.json().catch(() => ({}));
-        throw new Error(errJson.error || 'Server error while persisting profile to backend database.');
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.user?.id) {
+        throw new Error("Your verified Supabase session is missing. Sign in again before completing your profile.");
       }
 
-      // 2. Upsert to Supabase
-      try {
-        const { data: sessionData } = await supabase.auth.getSession();
-        const currentAuthId = sessionData?.session?.user?.id;
-
-        const { error: upsertErr } = await supabase.from('brokers').upsert({
-          email: inputEmail.toLowerCase(),
-          ...(currentAuthId ? { auth_user_id: currentAuthId } : {}),
+      const { data: updatedBroker, error: updateError } = await supabase
+        .from("brokers")
+        .update({
           legal_first_name: legalFirstName.trim(),
           legal_last_name: legalLastName.trim(),
           full_name: `${legalFirstName.trim()} ${legalLastName.trim()}`,
@@ -1722,40 +1793,40 @@ export default function BrokerPortal() {
           agency_name: organization.trim(),
           date_of_birth: dateOfBirth,
           theme_preference: dashboardTheme,
-          agency_clearance_status: 'ACTIVE'
-        }, { onConflict: 'email' });
+        })
+        .eq("auth_user_id", session.user.id)
+        .select("id")
+        .maybeSingle();
 
-        if (upsertErr) {
-          console.warn("Backend profile upsert note:", upsertErr.message);
-        }
-      } catch (sbEx) {
-        console.warn("Supabase upsert notice:", sbEx);
+      if (updateError || !updatedBroker?.id) {
+        throw new Error(updateError?.message || "The authenticated broker profile could not be updated.");
       }
 
-      const brokerRecord = {
-        email: inputEmail,
+      localStorage.setItem("15d_broker_profile", JSON.stringify({
+        email: session.user.email || inputEmail,
+        brokerId: updatedBroker.id,
         legalFirstName: legalFirstName.trim(),
         legalLastName: legalLastName.trim(),
         organization: organization.trim(),
         dateOfBirth,
-        themePreference: dashboardTheme
-      };
-      localStorage.setItem("15d_broker_profile", JSON.stringify(brokerRecord));
+        themePreference: dashboardTheme,
+        accountType: "INDIVIDUAL",
+      }));
       localStorage.setItem("15d_profile_completed", "true");
-      sessionStorage.setItem("broker_verified", "true");
-      setSessionVerified(true);
-      setBrokerDbRecord(prev => ({
+      setBrokerDbRecord((prev) => ({
         ...prev,
+        id: updatedBroker.id,
+        email: session.user.email || inputEmail,
         legal_first_name: legalFirstName.trim(),
         legal_last_name: legalLastName.trim(),
         full_name: `${legalFirstName.trim()} ${legalLastName.trim()}`,
         organization: organization.trim(),
         company_name: organization.trim(),
-        date_of_birth: dateOfBirth
+        date_of_birth: dateOfBirth,
       }));
       setShowUserProfileModal(false);
     } catch (err: any) {
-      setAuthError(err.message || "Error saving profile details.");
+      setAuthError(err?.message || "Error saving profile details.");
     } finally {
       setIsAuthenticating(false);
     }
@@ -1960,14 +2031,26 @@ export default function BrokerPortal() {
                 ? "FLIGHT BROKER"
                 : authStep === "SIGNUP"
                   ? "CREATE BROKER ACCOUNT"
-                  : "EMAIL VERIFICATION"}
+                  : authStep === "SET_TEAM_PASSWORD"
+                    ? "SECURE YOUR ACCOUNT"
+                    : authStep === "RESET_PASSWORD"
+                      ? "SET NEW PASSWORD"
+                      : authStep === "FORGOT_PASSWORD"
+                        ? "PASSWORD RECOVERY"
+                        : "EMAIL VERIFICATION"}
             </h2>
             <p className="font-sync uppercase text-purple-700 tracking-[0.3em] text-[10px] font-bold pt-1">
               {authStep === "LOGIN"
                 ? "BROKER PORTAL LOGIN"
                 : authStep === "SIGNUP"
                   ? "PHASE 1 REGISTRATION"
-                  : "EMAIL OTP VERIFICATION"}
+                  : authStep === "SET_TEAM_PASSWORD"
+                    ? "INDIVIDUAL EMPLOYEE CREDENTIALS"
+                    : authStep === "RESET_PASSWORD"
+                      ? "SECURE CREDENTIAL RESET"
+                      : authStep === "FORGOT_PASSWORD"
+                        ? "RESET YOUR PASSWORD"
+                        : "EMAIL OTP VERIFICATION"}
             </p>
           </div>
 
@@ -2202,14 +2285,14 @@ export default function BrokerPortal() {
                 >
                   <div className="space-y-1.5">
                     <label className="font-sync uppercase text-[9px] text-gray-950 block ml-1   font-bold">
-                      {generatedSignupOtp ? `EMAIL ADDRESS (${inputEmail})` : `PHONE NUMBER (${countryCode} ${inputPhone || "801 234 5678"})`}
+                      {inputEmail ? `EMAIL ADDRESS (${inputEmail})` : `PHONE NUMBER (${countryCode} ${inputPhone || "801 234 5678"})`}
                     </label>
                   </div>
 
                   <div className="space-y-2">
                     <div className="flex justify-between items-center">
                       <label className="font-sync uppercase text-[9px] text-gray-950 block ml-1   font-bold">
-                        {generatedSignupOtp ? "EMAIL VERIFICATION CODE (OTP)" : "SMS VERIFICATION CODE"}
+                        {inputEmail ? "EMAIL VERIFICATION CODE (OTP)" : "SMS VERIFICATION CODE"}
                       </label>
                     </div>
 
@@ -2298,15 +2381,11 @@ export default function BrokerPortal() {
 
                   <div className="space-y-2 pt-2">
                     <button
-                      onClick={async () => {
-                         // Simple placeholder for now: trigger OTP engine
-                         setAuthError("Password reset requested. Check your email for an OTP.");
-                         // Logic to call API endpoint should be added here
-                      }}
+                      onClick={handlePasswordRecovery}
                       disabled={isAuthenticating}
                       className="w-full py-4 rounded-2xl text-xs font-sync uppercase tracking-[0.25em] font-bold bg-purple-600 text-white hover:bg-purple-700 transition-all shadow-[0_10px_25px_rgba(147,51,234,0.35)] active:scale-[0.98] cursor-pointer"
                     >
-                      {isAuthenticating ? "SENDING..." : "SEND RESET CODE"}
+                      {isAuthenticating ? "SENDING..." : "SEND RECOVERY LINK"}
                     </button>
 
                     <button
@@ -2316,6 +2395,82 @@ export default function BrokerPortal() {
                       ← BACK TO LOGIN
                     </button>
                   </div>
+                </motion.div>
+              ) : authStep === "RESET_PASSWORD" ? (
+                <motion.div
+                  key="reset-password-step"
+                  initial={{ opacity: 0, x: 10 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: -10 }}
+                  className="space-y-5 text-left"
+                >
+                  <div className="space-y-1">
+                    <h3 className="font-sync uppercase text-[11px] font-bold tracking-wider text-gray-950">Choose a new password</h3>
+                    <p className="font-lexend text-xs leading-relaxed text-gray-600">Use a private password that is not shared with another broker or employee.</p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="font-sync uppercase text-[9px] text-gray-950 block ml-1 font-bold">NEW PASSWORD</label>
+                    <input type="password" autoComplete="new-password" value={recoveryPassword} onChange={(e) => setRecoveryPassword(e.target.value)} className="w-full border-2 border-purple-100 rounded-2xl px-4 py-3.5 font-lexend text-sm outline-none bg-purple-50/40 text-gray-950 font-medium focus:border-purple-600 focus:bg-white" placeholder="At least 12 characters" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="font-sync uppercase text-[9px] text-gray-950 block ml-1 font-bold">CONFIRM PASSWORD</label>
+                    <input type="password" autoComplete="new-password" value={recoveryPasswordConfirm} onChange={(e) => setRecoveryPasswordConfirm(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") handleCompletePasswordRecovery(); }} className="w-full border-2 border-purple-100 rounded-2xl px-4 py-3.5 font-lexend text-sm outline-none bg-purple-50/40 text-gray-950 font-medium focus:border-purple-600 focus:bg-white" placeholder="Repeat your new password" />
+                  </div>
+                  {authError && <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-xs text-center w-full text-red-600 font-semibold">{authError}</motion.p>}
+                  <button type="button" onClick={handleCompletePasswordRecovery} disabled={isAuthenticating || recoveryPassword.length < 12 || recoveryPassword !== recoveryPasswordConfirm} className="w-full py-4 rounded-2xl text-xs font-sync uppercase tracking-[0.25em] font-bold bg-purple-600 text-white hover:bg-purple-700 transition-all shadow-[0_10px_25px_rgba(147,51,234,0.35)] active:scale-[0.98] disabled:opacity-50">
+                    {isAuthenticating ? "UPDATING PASSWORD..." : "UPDATE PASSWORD"}
+                  </button>
+                </motion.div>
+              ) : authStep === "SET_TEAM_PASSWORD" ? (
+                <motion.div
+                  key="set-team-password-step"
+                  initial={{ opacity: 0, x: 10 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: -10 }}
+                  className="space-y-5 text-left"
+                >
+                  <div className="space-y-1">
+                    <h3 className="font-sync uppercase text-[11px] font-bold tracking-wider text-gray-950">Create your individual password</h3>
+                    <p className="font-lexend text-xs leading-relaxed text-gray-600">
+                      This account belongs to you, not to the organisation administrator. Do not share this password with another broker or employee.
+                    </p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="font-sync uppercase text-[9px] text-gray-950 block ml-1 font-bold">NEW PASSWORD</label>
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      value={teamPassword}
+                      onChange={(e) => setTeamPassword(e.target.value)}
+                      className="w-full border-2 border-purple-100 rounded-2xl px-4 py-3.5 font-lexend text-sm outline-none bg-purple-50/40 text-gray-950 font-medium focus:border-purple-600 focus:bg-white"
+                      placeholder="At least 12 characters"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="font-sync uppercase text-[9px] text-gray-950 block ml-1 font-bold">CONFIRM PASSWORD</label>
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      value={teamPasswordConfirm}
+                      onChange={(e) => setTeamPasswordConfirm(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === "Enter") handleSetTeamPassword(); }}
+                      className="w-full border-2 border-purple-100 rounded-2xl px-4 py-3.5 font-lexend text-sm outline-none bg-purple-50/40 text-gray-950 font-medium focus:border-purple-600 focus:bg-white"
+                      placeholder="Repeat your new password"
+                    />
+                  </div>
+                  {authError && (
+                    <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-xs text-center w-full text-red-600 font-semibold">
+                      {authError}
+                    </motion.p>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleSetTeamPassword}
+                    disabled={isAuthenticating || teamPassword.length < 12 || teamPassword !== teamPasswordConfirm}
+                    className="w-full py-4 rounded-2xl text-xs font-sync uppercase tracking-[0.25em] font-bold bg-purple-600 text-white hover:bg-purple-700 transition-all shadow-[0_10px_25px_rgba(147,51,234,0.35)] active:scale-[0.98] disabled:opacity-50"
+                  >
+                    {isAuthenticating ? "SECURING ACCOUNT..." : "SET PASSWORD & CONTINUE"}
+                  </button>
                 </motion.div>
               ) : (
                 <motion.div
@@ -2691,9 +2846,7 @@ export default function BrokerPortal() {
                 }}
                 onSuccess={(reqId) => {
                   setShowBookFlightIframe(false);
-                  setSearchParams({ missionId: reqId, verified: "true" });
-                  setSessionVerified(true);
-                  sessionStorage.setItem("broker_verified", "true");
+                  setSearchParams({ missionId: reqId });
                   refetch();
                 }}
               />
@@ -3180,6 +3333,20 @@ export default function BrokerPortal() {
                     <Users className="w-3.5 h-3.5" />
                     <span>CRM & Deals</span>
                   </button>
+                  {brokerDbRecord?.account_type === "ORGANIZATION" &&
+                    (!brokerDbRecord?.team_member_id || brokerDbRecord?.team_admin === true) && (
+                    <button
+                      onClick={() => setActiveTab("team_management")}
+                      className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-colors whitespace-nowrap cursor-pointer shrink-0 ${
+                        activeTab === "team_management"
+                          ? "bg-purple-600 text-white shadow-xs"
+                          : "bg-slate-50 text-slate-700 border border-slate-200 hover:bg-slate-100"
+                      }`}
+                    >
+                      <Users className="w-3.5 h-3.5" />
+                      <span>Organisation Team</span>
+                    </button>
+                  )}
                   <button
                     onClick={() => {
                       if (!hasVerifiedOperator) {
@@ -3243,7 +3410,6 @@ export default function BrokerPortal() {
                   <button
                     onClick={async () => {
                       await supabase.auth.signOut();
-                      sessionStorage.removeItem("broker_verified");
                       setSessionVerified(false);
                       showToast(
                         "Signed out successfully. Returning to login portal.",
@@ -3292,6 +3458,18 @@ export default function BrokerPortal() {
                       );
                     }}
                   />
+                </motion.div>
+              )}
+
+              {activeTab === "team_management" && (
+                <motion.div
+                  key="broker-tab-team_management"
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -10 }}
+                  transition={{ duration: 0.3, ease: "easeInOut" }}
+                >
+                  <BrokerTeamManagement brokerId={brokerDbRecord?.id || ""} />
                 </motion.div>
               )}
 
@@ -3502,6 +3680,8 @@ export default function BrokerPortal() {
             setActiveCrmSubTab(subTab);
           }}
           hasVerifiedOperator={hasVerifiedOperator}
+          showTeamManagement={brokerDbRecord?.account_type === "ORGANIZATION" &&
+            (!brokerDbRecord?.team_member_id || brokerDbRecord?.team_admin === true)}
           onOpenOperatorVerification={() => setShowAOCModal(true)}
           onOpenBookFlight={() => setShowBookFlightIframe(true)}
           onOpenReschedule={() => setShowRescheduleIframe(true)}

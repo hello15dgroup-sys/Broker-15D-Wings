@@ -31,6 +31,7 @@ export type BrokerTabType =
   | 'proposal_builder' 
   | 'checkout_engine' 
   | 'operational_radar' 
+  | 'team_management'
   | 'customization' 
   | 'manifest';
 
@@ -55,6 +56,7 @@ interface BrokerIOSNavigationDrawerProps {
   activeCrmSubTab?: CrmSubTabType;
   onSelectCrmSubTab?: (subTab: CrmSubTabType) => void;
   hasVerifiedOperator: boolean;
+  showTeamManagement?: boolean;
   brokerCompanyName?: string;
   brokerEmail?: string;
   brokerName?: string;
@@ -76,6 +78,7 @@ export const BrokerIOSNavigationDrawer: React.FC<BrokerIOSNavigationDrawerProps>
   activeCrmSubTab,
   onSelectCrmSubTab,
   hasVerifiedOperator,
+  showTeamManagement = false,
   brokerCompanyName = '15D Wings for Brokers',
   brokerEmail,
   brokerName,
@@ -251,6 +254,24 @@ export const BrokerIOSNavigationDrawer: React.FC<BrokerIOSNavigationDrawerProps>
                     </div>
                     <ChevronRight className="w-4 h-4 text-slate-400" />
                   </button>
+
+                  {showTeamManagement && (
+                    <button
+                      onClick={() => handleTabClick('team_management')}
+                      className={`w-full p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer ${
+                        activeTab === 'team_management' ? 'bg-purple-50/80 text-purple-900 font-medium' : 'hover:bg-white text-slate-800'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3">
+                        <Users className="w-4 h-4 text-purple-600" />
+                        <div>
+                          <span className="text-xs font-medium">Organisation Team</span>
+                          <p className="text-[11px] text-slate-500">Employees, roles and mission permissions</p>
+                        </div>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-slate-400" />
+                    </button>
+                  )}
 
                   <button
                     onClick={() => handleTabClick('proposal_builder')}
