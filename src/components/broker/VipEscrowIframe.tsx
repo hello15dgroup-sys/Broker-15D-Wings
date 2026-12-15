@@ -118,11 +118,11 @@ export const VipEscrowIframe: React.FC<VipEscrowIframeProps> = ({
     // Track the authenticated principal, not merely whether a Supabase session exists.
     // Switching accounts in the same browser must revoke the previous VIP iframe session
     // before requesting a ticket for the newly authenticated broker.
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      brokerAuthUserIdRef.current = session?.user?.id || null;
-    });
-
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'INITIAL_SESSION') {
+        brokerAuthUserIdRef.current = session?.user?.id || null;
+        return;
+      }
       if (event === 'SIGNED_OUT' || !session) {
         brokerAuthUserIdRef.current = null;
         notifyVipFrames('15D_BROKER_LOGOUT');
