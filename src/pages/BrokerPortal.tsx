@@ -924,6 +924,8 @@ export default function BrokerPortal() {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, session) => {
+      if (passwordRecoveryActive && event !== "SIGNED_OUT") return;
+      if (event === "SIGNED_OUT") passwordRecoveryActive = false;
       if (event === "PASSWORD_RECOVERY") {
         passwordRecoveryActive = true;
         setSessionVerified(false);
