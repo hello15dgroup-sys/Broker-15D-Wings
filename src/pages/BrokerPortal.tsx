@@ -51,6 +51,7 @@ import { WhiteLabelProposalBuilder } from "../components/broker/WhiteLabelPropos
 import { OperatorOnboardingModal } from "../components/broker/OperatorOnboardingModal";
 import { SystemizedCheckoutEngine } from "../components/broker/SystemizedCheckoutEngine";
 import { VipEscrowIframe } from "../components/broker/VipEscrowIframe";
+import BrokerTeamManagement from "../components/broker/BrokerTeamManagement";
 import { OperationalIntegrityIndex } from "../components/broker/OperationalIntegrityIndex";
 import { BrokerCRMWorkspace } from "../components/broker/BrokerCRMWorkspace";
 import { PremiumBookFlightPanel } from "../components/broker/PremiumBookFlightPanel";
@@ -620,6 +621,10 @@ export default function BrokerPortal() {
     date_of_birth?: string;
     account_type?: string;
     platform_access_status?: string;
+    team_member_id?: string | null;
+    team_role?: string | null;
+    team_admin?: boolean;
+    can_create_missions?: boolean;
   }>(() => {
     try {
       const stored = localStorage.getItem("15d_broker_profile");
@@ -636,7 +641,11 @@ export default function BrokerPortal() {
           legal_last_name: parsed.legalLastName || "",
           full_name: `${parsed.legalFirstName || ""} ${parsed.legalLastName || ""}`.trim(),
           organization: parsed.organization || "15D Wings for Brokers",
-          date_of_birth: parsed.dateOfBirth || ""
+          date_of_birth: parsed.dateOfBirth || "",
+          team_member_id: parsed.teamMemberId || null,
+          team_role: parsed.teamRole || null,
+          team_admin: parsed.teamAdmin === true,
+          can_create_missions: parsed.canCreateMissions === true
         };
       }
     } catch {}
@@ -879,6 +888,10 @@ export default function BrokerPortal() {
           isVerified: Boolean(broker.is_verified),
           accountType: broker.account_type || "INDIVIDUAL",
           isTeamMember: Boolean(teamMembership),
+          teamMemberId: teamMembership?.id || null,
+          teamRole: teamMembership?.role || null,
+          teamAdmin: teamMembership?.team_admin === true,
+          canCreateMissions: teamMembership?.can_create_missions === true,
         }));
         // Only show modal if legal_first_name is missing or placeholder AND not previously completed
         const profileCompleted = localStorage.getItem("15d_profile_completed");
@@ -3122,6 +3135,20 @@ export default function BrokerPortal() {
                     <Users className="w-3.5 h-3.5" />
                     <span>CRM & Deals</span>
                   </button>
+                  {brokerDbRecord?.account_type === "ORGANIZATION" &&
+                    (!brokerDbRecord?.team_member_id || brokerDbRecord?.team_admin === true) && (
+                    <button
+                      onClick={() => setActiveTab("team_management")}
+                      className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-colors whitespace-nowrap cursor-pointer shrink-0 ${
+                        activeTab === "team_management"
+                          ? "bg-purple-600 text-white shadow-xs"
+                          : "bg-slate-50 text-slate-700 border border-slate-200 hover:bg-slate-100"
+                      }`}
+                    >
+                      <Users className="w-3.5 h-3.5" />
+                      <span>Organisation Team</span>
+                    </button>
+                  )}
                   <button
                     onClick={() => {
                       if (!hasVerifiedOperator) {
@@ -3233,6 +3260,18 @@ export default function BrokerPortal() {
                       );
                     }}
                   />
+                </motion.div>
+              )}
+
+              {activeTab === "team_management" && (
+                <motion.div
+                  key="broker-tab-team_management"
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -10 }}
+                  transition={{ duration: 0.3, ease: "easeInOut" }}
+                >
+                  <BrokerTeamManagement brokerId={brokerDbRecord?.id || ""} />
                 </motion.div>
               )}
 
