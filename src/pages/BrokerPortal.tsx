@@ -1594,7 +1594,7 @@ export default function BrokerPortal() {
 
   const handleSetTeamPassword = async () => {
     setAuthError("");
-    if (teamPassword.length < 12 || teamPassword.length > 128 || /\\s/.test(teamPassword)) {
+    if (teamPassword.length < 12 || teamPassword.length > 128 || /\s/.test(teamPassword)) {
       setAuthError("Use a password of 12–128 characters without spaces.");
       return;
     }
@@ -1660,7 +1660,7 @@ export default function BrokerPortal() {
 
   const handleCompletePasswordRecovery = async () => {
     setAuthError("");
-    if (recoveryPassword.length < 12 || recoveryPassword.length > 128 || /\\s/.test(recoveryPassword)) {
+    if (recoveryPassword.length < 12 || recoveryPassword.length > 128 || /\s/.test(recoveryPassword)) {
       setAuthError("Use a password of 12–128 characters without spaces.");
       return;
     }
