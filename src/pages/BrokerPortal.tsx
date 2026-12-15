@@ -916,14 +916,16 @@ export default function BrokerPortal() {
       }
     }
 
+    let passwordRecoveryActive = false;
     supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session) syncBrokerSession(session);
+      if (session && !passwordRecoveryActive) syncBrokerSession(session);
     });
 
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === "PASSWORD_RECOVERY") {
+        passwordRecoveryActive = true;
         setSessionVerified(false);
         setAuthStep("RESET_PASSWORD");
         setAuthError("");
