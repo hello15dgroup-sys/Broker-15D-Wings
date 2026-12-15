@@ -117,6 +117,11 @@ USING (
   OR public.is_current_broker_admin(broker_id)
 );
 
+-- The identity resolver and ticket issuer query team memberships by auth user ID.
+CREATE INDEX IF NOT EXISTS broker_team_members_auth_user_id_idx
+ON public.broker_team_members (auth_user_id)
+WHERE auth_user_id IS NOT NULL;
+
 -- Broker attribution is always revalidated at the point of mission login.
 -- The API calls this RPC using service_role; browser roles must not invoke it.
 CREATE OR REPLACE FUNCTION public.attribute_mission_to_broker(
