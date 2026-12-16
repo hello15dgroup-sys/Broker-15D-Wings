@@ -1,4 +1,4 @@
-name: Secure broker mail validation
+name: Secure broker mail validation (PR)
 
 on:
   push:
@@ -10,6 +10,7 @@ on:
 
 jobs:
   validate:
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
