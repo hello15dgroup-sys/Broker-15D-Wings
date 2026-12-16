@@ -240,7 +240,10 @@ export async function handleCommsAPI(request: Request, env: Env): Promise<Respon
     let recipientName = clean(body.recipientName, 120);
     let recipientEmail = clean(body.recipientEmail, 254).toLowerCase();
     let subject = clean(body.subject, 180);
-    let message = String(body.message ?? "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").trim().slice(0, 5000);\n    const parseRecipients = (value: unknown) => Array.isArray(value) ? value.map(v => clean(v, 254).toLowerCase()).filter(Boolean) : [];\n    let cc = parseRecipients(body.cc);\n    let bcc = parseRecipients(body.bcc);
+    let message = String(body.message ?? "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").trim().slice(0, 5000);
+    const parseRecipients = (value: unknown) => Array.isArray(value) ? value.map(v => clean(v, 254).toLowerCase()).filter(Boolean) : [];
+    let cc = parseRecipients(body.cc);
+    let bcc = parseRecipients(body.bcc);
     let mission: any = null;
     let credentials: any = null;
     let missionId: string | null = null;
@@ -251,6 +254,8 @@ export async function handleCommsAPI(request: Request, env: Env): Promise<Respon
       const result = await loadMission(actor.admin, actor.brokerId, missionId);
       mission = result.mission;
       credentials = result.credentials;
+      cc = [];
+      bcc = [];
       recipientName = clean(mission.clientName, 120);
       recipientEmail = clean(mission.clientEmail, 254).toLowerCase();
       subject = `15D Wings™ Mission Update | ${missionId}`;
@@ -259,6 +264,7 @@ export async function handleCommsAPI(request: Request, env: Env): Promise<Respon
         : `Hello ${recipientName},\n\nThis is a coordination update concerning your 15D Wings™ mission ${missionId}.\n\nYour mission details are shown below. Operator and aircraft credentials have not yet passed the required independent verification checks, so no operator, AOC or aircraft registration is being represented as confirmed. This message is not a flight confirmation.\n\nFor any questions, please reply to this email and reference ${missionId}.`;
     } else {
       if (!isEmail(recipientEmail) || !recipientName || !subject || !message) return json(400, { success: false, error: "RECIPIENT_SUBJECT_AND_MESSAGE_REQUIRED" }, origin);
+      if (cc.length > 10 || bcc.length > 10 || [...cc, ...bcc].some(email => !isEmail(email)) || new Set([recipientEmail, ...cc, ...bcc]).size !== 1 + cc.length + bcc.length) return json(400, { success: false, error: "INVALID_CC_BCC_RECIPIENTS" }, origin);
       const credentialClaim = /\b(AOC(?:\s*(?:no\.?|number|#))?|tail[ -]?number|aircraft registration|dispatch (?:is )?(?:cleared|confirmed)|flight (?:is )?confirmed|aircraft (?:is )?(?:confirmed|locked|assigned)|operator (?:is )?(?:confirmed|assigned))\b/i;
       if (credentialClaim.test(message)) return json(422, { success: false, error: "FLIGHT_CREDENTIALS_REQUIRE_VERIFIED_MISSION", message: "Use a mission update. Flight credentials and confirmation language can only be generated from verified mission records." }, origin);
     }
@@ -303,6 +309,8 @@ export async function handleCommsAPI(request: Request, env: Env): Promise<Respon
     });
     const providerPayload = {
       recipientEmail,
+      cc,
+      bcc,
       recipientName,
       subject,
       title: subject,
