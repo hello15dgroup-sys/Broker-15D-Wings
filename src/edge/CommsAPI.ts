@@ -158,7 +158,9 @@ async function loadMission(admin: any, brokerId: string, missionId: string) {
       admin.from("mission_operator_assurance").select("pillar,assurance_status")\n        .eq("mission_id", missionId).eq("operator_id", operatorId).in("pillar", ["AIRCRAFT", "SOURCE_CONFIDENCE"]),
     ]);
 
-    const missionAssuranceReady = ["AIRCRAFT", "SOURCE_CONFIDENCE"].every(pillar =>\n      (assuranceRows || []).some((row: any) => row.pillar === pillar && row.assurance_status === "VERIFIED")\n    );\n    const operatorReady = Boolean(operator && operator.is_verified === true && operator.is_active === true
+    const missionAssuranceReady = ["AIRCRAFT", "SOURCE_CONFIDENCE"].every(pillar =>
+      (assuranceRows || []).some((row: any) => row.pillar === pillar && row.assurance_status === "VERIFIED")
+    );\n    const operatorReady = Boolean(operator && operator.is_verified === true && operator.is_active === true
       && operator.status === "ACTIVE"
       && ["VERIFIED", "APPROVED", "COMPLIANT"].includes(String(operator.compliance_status || "").toUpperCase())
       && aocDocs?.length && missionAssuranceReady);
