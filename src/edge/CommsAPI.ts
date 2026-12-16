@@ -359,8 +359,8 @@ export async function handleCommsAPI(request: Request, env: Env): Promise<Respon
     if (outboxError) throw new Error("MAIL_OUTBOX_WRITE_FAILED");
 
     const htmlBody = buildEmailHtml({
-      brokerBrand: actor.brokerBrand,
-      senderName: actor.senderName,
+      brokerBrand: mode === "INTERNAL_AUDIT" ? "15D Wings™ Internal Operations" : actor.brokerBrand,
+      senderName: mode === "INTERNAL_AUDIT" ? "15D Wings™ Operations" : actor.senderName,
       subject,
       message,
       mission,
@@ -379,8 +379,8 @@ export async function handleCommsAPI(request: Request, env: Env): Promise<Respon
       message: htmlBody,
       htmlBody,
       body: message,
-      replyToEmail: clean(actor.user.email, 254),
-      senderDisplayName: `${actor.senderName} via 15D Wings™`,
+      replyToEmail: mode === "INTERNAL_AUDIT" ? "ops@15dwings.com.ng" : clean(actor.user.email, 254),
+      senderDisplayName: mode === "INTERNAL_AUDIT" ? "15D Wings™ Internal Operations" : `${actor.senderName} via 15D Wings™`,
       purpose: mode === "MISSION_UPDATE" ? "MISSION_UPDATE" : mode === "INTRODUCTION" ? "BROKER_INTRODUCTION" : mode === "INTERNAL_AUDIT" ? "INTERNAL_AUDIT" : "OPERATOR_INVITATION",
       showImage: false,
       showButton: false,
