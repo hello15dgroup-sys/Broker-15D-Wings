@@ -7,6 +7,8 @@ export interface PremiumMailPayload {
   recipientEmail?: string;
   subject?: string;
   message?: string;
+  cc?: string[];
+  bcc?: string[];
 }
 
 export interface PremiumMissionPreview {
