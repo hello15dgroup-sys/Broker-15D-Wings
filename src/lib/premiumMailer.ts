@@ -65,6 +65,33 @@ export async function sendPremiumEmail(payload: PremiumMailPayload) {
   return authenticatedMailRequest({ action: "send", ...payload });
 }
 
+export async function sendInternalAuditEmail(payload: {
+  auditType: "SECURITY_AUDIT" | "KYC_AUDIT";
+  subject: string;
+  message: string;
+}) {
+  return authenticatedMailRequest({
+    action: "send",
+    mode: "INTERNAL_AUDIT",
+    auditType: payload.auditType,
+    recipientEmail: payload.auditType === "SECURITY_AUDIT" ? "security@15dwings.internal" : "ops@15dwings.com.ng",
+    subject: payload.subject,
+    message: payload.message,
+  });
+}
+
+export async function sendOperatorInvitation(operatorRecordId: string) {
+  return authenticatedMailRequest({
+    action: "send",
+    mode: "OPERATOR_INVITATION",
+    operatorRecordId,
+  });
+}
+
+// Compatibility alias for older internal audit callers. It does not expose a
+// client-controlled recipient or a direct Google Apps Script webhook.
+export const sendGasEmail = sendInternalAuditEmail;
+
 // Kept as a compatibility helper for any older preview consumer. It deliberately
 // contains no operator, AOC, registration, dispatch-clearance or payment claims.
 export function generate15DWingsHtmlEmail(data: {
