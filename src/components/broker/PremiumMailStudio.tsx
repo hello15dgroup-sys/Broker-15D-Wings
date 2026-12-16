@@ -23,6 +23,8 @@ export const PremiumMailStudio: React.FC<PremiumMailStudioProps> = () => {
   const [mode, setMode] = useState<MailMode>("INTRODUCTION");
   const [recipientName, setRecipientName] = useState("");
   const [recipientEmail, setRecipientEmail] = useState("");
+  const [ccInput, setCcInput] = useState("");
+  const [bccInput, setBccInput] = useState("");
   const [subject, setSubject] = useState("An introduction from your aviation coordination partner");
   const [message, setMessage] = useState("");
   const [missionId, setMissionId] = useState("");
@@ -67,6 +69,8 @@ export const PremiumMailStudio: React.FC<PremiumMailStudioProps> = () => {
           recipientEmail: recipientEmail.trim(),
           subject: subject.trim(),
           message: message.trim(),
+          cc: ccInput.split(/[;,]/).map(value => value.trim()).filter(Boolean),
+          bcc: bccInput.split(/[;,]/).map(value => value.trim()).filter(Boolean),
         });
         setFeedback({ ok: true, text: `Your branded introduction was accepted by the mail relay. Reference: ${result.requestId || "recorded"}.` });
       }
@@ -131,6 +135,16 @@ export const PremiumMailStudio: React.FC<PremiumMailStudioProps> = () => {
             <label className="space-y-1.5">
               <span className="text-xs font-semibold text-slate-700">Recipient email</span>
               <input type="email" value={recipientEmail} onChange={e => setRecipientEmail(e.target.value)} maxLength={254} className="w-full rounded-xl border border-slate-200 px-3.5 py-3 text-sm outline-none focus:border-blue-500" placeholder="name@company.com" />
+            </label>
+          </div>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <label className="space-y-1.5">
+              <span className="text-xs font-semibold text-slate-700">CC (optional)</span>
+              <input value={ccInput} onChange={e => setCcInput(e.target.value)} className="w-full rounded-xl border border-slate-200 px-3.5 py-3 text-sm outline-none focus:border-blue-500" placeholder="name@company.com, another@company.com" />
+            </label>
+            <label className="space-y-1.5">
+              <span className="text-xs font-semibold text-slate-700">BCC (optional)</span>
+              <input value={bccInput} onChange={e => setBccInput(e.target.value)} className="w-full rounded-xl border border-slate-200 px-3.5 py-3 text-sm outline-none focus:border-blue-500" placeholder="name@company.com" />
             </label>
           </div>
           <label className="block space-y-1.5">
