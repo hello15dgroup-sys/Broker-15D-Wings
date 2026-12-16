@@ -1,4 +1,5 @@
 name: Secure broker mail validation (PR)
+# Secure mail validation runs on every feature branch push.
 
 on:
   push:
