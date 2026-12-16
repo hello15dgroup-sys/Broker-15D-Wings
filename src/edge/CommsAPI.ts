@@ -150,7 +150,7 @@ async function loadMission(admin: any, brokerId: string, missionId: string) {
     const [{ data: operator }, { data: aocDocs }, { data: missionAircraft }, { data: assuranceRows }] = await Promise.all([
       admin.from("operators").select("operator_id,company_name,is_verified,is_active,status,compliance_status")
         .eq("operator_id", operatorId).maybeSingle(),
-      admin.from("operator_document_records").select("document_number,expires_at,status,authenticity_status")
+      admin.from("operator_document_records").select("organisation_id,document_number,expires_at,status,authenticity_status")
         .eq("stakeholder_id", operatorId).eq("stakeholder_type", "operator").eq("scope", "operator").eq("document_type", "AIR_OPERATOR_CERTIFICATE")
         .eq("status", "VERIFIED").in("authenticity_status", ["VERIFIED", "INDEPENDENTLY_VERIFIED"])
         .gt("expires_at", new Date().toISOString().slice(0, 10)).limit(1),
@@ -162,10 +162,23 @@ async function loadMission(admin: any, brokerId: string, missionId: string) {
     const missionAssuranceReady = ["AIRCRAFT", "SOURCE_CONFIDENCE"].every(pillar =>
       (assuranceRows || []).some((row: any) => row.pillar === pillar && row.assurance_status === "VERIFIED")
     );
+    const aocDoc = aocDocs?.[0] || null;
+    let aocOrganisation: any = null;
+    if (aocDoc?.organisation_id) {
+      const { data } = await admin.from("organisations")
+        .select("id,legal_name,trading_name,aoc_number,standing,closure_status,orm_operator_id")
+        .eq("id", aocDoc.organisation_id).maybeSingle();
+      aocOrganisation = data;
+    }
+    const organisationReady = Boolean(operator && aocDoc && aocOrganisation
+      && aocOrganisation.orm_operator_id === operator.id
+      && aocOrganisation.standing === "ACTIVE"
+      && aocOrganisation.closure_status === "NONE"
+      && String(aocOrganisation.aoc_number || "").trim().toUpperCase() === String(aocDoc.document_number || "").trim().toUpperCase());
     const operatorReady = Boolean(operator && operator.is_verified === true && operator.is_active === true
       && operator.status === "ACTIVE"
       && ["VERIFIED", "APPROVED", "COMPLIANT"].includes(String(operator.compliance_status || "").toUpperCase())
-      && aocDocs?.length && missionAssuranceReady);
+      && aocDoc && organisationReady && missionAssuranceReady);
 
     if (operatorReady && missionAircraft?.[0]?.tail_number) {
       const { data: authorisations } = await admin.from("operator_aircraft_authorizations")
@@ -182,13 +195,15 @@ async function loadMission(admin: any, brokerId: string, missionId: string) {
           String(a.tail_number).trim().toUpperCase() === String(missionAircraft[0].tail_number).trim().toUpperCase()
           && (!missionAircraft[0].model || String(a.model).trim().toLowerCase() === String(missionAircraft[0].model).trim().toLowerCase())
           && String(a.operator_name).trim().toLowerCase() === String(operator.company_name).trim().toLowerCase()
-          && String(a.aoc_number).trim().toUpperCase() === String(aocDocs[0].document_number).trim().toUpperCase()
+          && String(a.aoc_number).trim().toUpperCase() === String(aocDoc.document_number).trim().toUpperCase()
+          && String(a.aoc_number).trim().toUpperCase() === String(aocOrganisation.aoc_number).trim().toUpperCase()
         );
         if (selected) {
-          const doc = aocDocs[0];
+          const doc = aocDoc;
           credentials = {
             ready: true,
             operatorName: clean(operator.company_name, 160),
+            aocHolderName: clean(aocOrganisation.legal_name, 180),
             aocNumber: clean(doc.document_number, 100),
             aircraftModel: clean(selected.model, 120),
             tailNumber: clean(selected.tail_number, 40),
