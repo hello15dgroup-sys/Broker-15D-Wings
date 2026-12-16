@@ -197,7 +197,8 @@ export const PremiumMailStudio: React.FC<PremiumMailStudioProps> = () => {
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs leading-relaxed text-emerald-950">
                   <div className="mb-2 flex items-center gap-2 font-bold"><CheckCircle2 className="h-4 w-4" /> Operator and aircraft credentials independently verified</div>
                   <div><strong>Operator:</strong> {preview.credentials.operatorName}</div>
-                  <div><strong>AOC:</strong> {preview.credentials.aocNumber}</div>
+                  <div><strong>AOC holder:</strong> {preview.credentials.aocHolderName}</div>
+                  <div><strong>AOC number:</strong> {preview.credentials.aocNumber}</div>
                   <div><strong>Aircraft:</strong> {preview.credentials.aircraftModel} ({preview.credentials.tailNumber})</div>
                 </div>
               ) : (
