@@ -278,7 +278,7 @@ export async function handleCommsAPI(request: Request, env: Env): Promise<Respon
     const duplicateSince = new Date(Date.now() - 2 * 60 * 1000).toISOString();
     const { data: duplicate } = await actor.admin.from("premium_mail_outbox").select("request_id,status")
       .eq("user_id", actor.user.id).eq("payload_hash", payloadHash).gte("created_at", duplicateSince)
-      .in("status", ["processing", "sent"]).limit(1);
+      .in("status", ["processing", "accepted"]).limit(1);
     if (duplicate?.length) return json(409, { success: false, error: "DUPLICATE_EMAIL_RECENTLY_SENT" }, origin);
 
     const requestId = crypto.randomUUID();
@@ -289,7 +289,7 @@ export async function handleCommsAPI(request: Request, env: Env): Promise<Respon
       mission_id: missionId,
       recipient_email: recipientEmail,
       payload_hash: payloadHash,
-      mail_type: mode.toLowerCase(),
+      mail_type: mode === "MISSION_UPDATE" ? "mission" : "broker_intro",
     });
     if (outboxError) throw new Error("MAIL_OUTBOX_WRITE_FAILED");
 
@@ -329,7 +329,7 @@ export async function handleCommsAPI(request: Request, env: Env): Promise<Respon
       event_details: { request_id: requestId, mail_type: mode, mission_id: missionId, recipient_domain: recipientEmail.split("@")[1] },
     });
     if (auditError) {
-      await actor.admin.from("premium_mail_outbox").update({ status: "failed", provider_response: { reason: "AUDIT_WRITE_FAILED" } }).eq("request_id", requestId);
+      await actor.admin.from("premium_mail_outbox").update({ status: "rejected", provider_response: { reason: "AUDIT_WRITE_FAILED" } }).eq("request_id", requestId);
       throw new Error("MAIL_AUDIT_WRITE_FAILED");
     }
 
@@ -344,7 +344,7 @@ export async function handleCommsAPI(request: Request, env: Env): Promise<Respon
         throw new Error("MAIL_PROVIDER_REJECTED");
       }
       await actor.admin.from("premium_mail_outbox").update({
-        status: "sent",
+        status: "accepted",
         provider_response: { http_status: providerResponse.status, response_excerpt: providerText.slice(0, 500) },
         updated_at: new Date().toISOString(),
       }).eq("request_id", requestId);
