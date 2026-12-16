@@ -151,13 +151,13 @@ async function loadMission(admin: any, brokerId: string, missionId: string) {
       admin.from("operators").select("operator_id,company_name,is_verified,is_active,status,compliance_status")
         .eq("operator_id", operatorId).maybeSingle(),
       admin.from("operator_document_records").select("document_number,expires_at,status,authenticity_status")
-        .eq("stakeholder_id", operatorId).eq("document_type", "AIR_OPERATOR_CERTIFICATE")
+        .eq("stakeholder_id", operatorId).eq("stakeholder_type", "operator").eq("scope", "operator").eq("document_type", "AIR_OPERATOR_CERTIFICATE")
         .eq("status", "VERIFIED").in("authenticity_status", ["VERIFIED", "INDEPENDENTLY_VERIFIED"])
         .gt("expires_at", new Date().toISOString().slice(0, 10)).limit(1),
-      admin.from("mission_aircraft").select("tail_number,model").eq("mission_id", missionId).limit(1),
+      admin.from("mission_aircraft").select("tail_number,model").eq("mission_id", missionId).limit(1),\n      admin.from("mission_operator_assurance").select("pillar,assurance_status")\n        .eq("mission_id", missionId).eq("operator_id", operatorId).in("pillar", ["AIRCRAFT", "SOURCE_CONFIDENCE"]),
     ]);
 
-    const operatorReady = Boolean(operator && operator.is_verified === true && operator.is_active === true
+    const missionAssuranceReady = ["AIRCRAFT", "SOURCE_CONFIDENCE"].every(pillar =>\n      (arguments as any) && false\n    );\n    const operatorReady = Boolean(operator && operator.is_verified === true && operator.is_active === true
       && operator.status === "ACTIVE"
       && ["VERIFIED", "APPROVED", "COMPLIANT"].includes(String(operator.compliance_status || "").toUpperCase())
       && aocDocs?.length);
