@@ -1,40 +1,369 @@
-import { Env } from './index';
+import { createClient } from "@supabase/supabase-js";
+import type { Env } from "./index";
+
+type MailMode = "INTRODUCTION" | "MISSION_UPDATE";
+
+const json = (status: number, body: Record<string, unknown>, origin = "") =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Vary": "Origin",
+      ...(origin ? { "Access-Control-Allow-Origin": origin } : {}),
+    },
+  });
+
+const clean = (value: unknown, max = 4000) =>
+  String(value ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max);
+
+const escapeHtml = (value: unknown) => clean(value, 12000)
+  .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+  .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+
+const textToHtml = (value: string) => escapeHtml(value).replace(/\r?\n/g, "<br>");
+
+const isEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+
+function buildEmailHtml(args: {
+  brokerBrand: string;
+  senderName: string;
+  subject: string;
+  message: string;
+  mission?: any;
+  credentials?: any;
+}) {
+  const mission = args.mission;
+  const credentials = args.credentials;
+  const missionBlock = mission ? `
+    <section style="margin:24px 0;padding:20px;border:1px solid #dbe3ed;border-radius:14px;background:#f8fafc">
+      <div style="font-size:11px;letter-spacing:1.4px;font-weight:700;color:#64748b">MISSION REFERENCE</div>
+      <div style="font:700 18px monospace;color:#111827;margin:5px 0 14px">${escapeHtml(mission.id)}</div>
+      <div style="font-size:13px;line-height:1.8;color:#334155">
+        <strong>Route:</strong> ${escapeHtml(mission.route || "Pending")}<br>
+        <strong>Schedule:</strong> ${escapeHtml(mission.schedule || "Pending")}<br>
+        <strong>Passengers:</strong> ${escapeHtml(mission.passengers ?? "Not specified")}<br>
+        <strong>Mission stage:</strong> ${escapeHtml(mission.status || "In progress")}
+      </div>
+      ${credentials?.ready ? `
+        <div style="border-top:1px solid #dbe3ed;margin-top:14px;padding-top:14px;font-size:13px;line-height:1.8;color:#334155">
+          <strong>Operating carrier:</strong> ${escapeHtml(credentials.operatorName)}<br>
+          <strong>AOC:</strong> ${escapeHtml(credentials.aocNumber)}<br>
+          <strong>Authorised aircraft:</strong> ${escapeHtml(credentials.aircraftModel)} (${escapeHtml(credentials.tailNumber)})
+        </div>` : `
+        <div style="border-top:1px solid #dbe3ed;margin-top:14px;padding-top:14px;font-size:12px;line-height:1.6;color:#92400e">
+          Operator and aircraft credentials have not passed the required independent verification checks. This is a mission coordination update, not a flight confirmation.
+        </div>`}
+    </section>` : "";
+
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+  <body style="margin:0;background:#f4f6f8;font-family:Arial,Helvetica,sans-serif;color:#172033">
+    <div style="max-width:640px;margin:24px auto;background:#fff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden">
+      <header style="background:#080b10;padding:25px 30px;border-bottom:2px solid #1877f2">
+        <div style="font-size:20px;font-weight:800;letter-spacing:2px;color:#fff">15D WINGS™</div>
+        <div style="font-size:10px;letter-spacing:1.5px;color:#b8c5d6;margin-top:6px">DIGITAL AVIATION COORDINATION</div>
+      </header>
+      <main style="padding:30px">
+        <div style="font-size:11px;letter-spacing:1.2px;text-transform:uppercase;color:#64748b;font-weight:700">Correspondence from ${escapeHtml(args.brokerBrand)}</div>
+        <h1 style="font-size:22px;line-height:1.35;margin:12px 0 20px;color:#111827">${escapeHtml(args.subject)}</h1>
+        <div style="font-size:14px;line-height:1.8;color:#334155">${textToHtml(args.message)}</div>
+        ${missionBlock}
+        <div style="margin-top:28px;padding-top:18px;border-top:1px solid #e2e8f0;font-size:13px;line-height:1.7;color:#334155">
+          Regards,<br><strong>${escapeHtml(args.senderName)}</strong><br>${escapeHtml(args.brokerBrand)}
+        </div>
+      </main>
+      <footer style="background:#f8fafc;padding:22px 30px;border-top:1px solid #e2e8f0;font-size:11px;line-height:1.65;color:#64748b">
+        <strong style="color:#172033">15D Wings™</strong> is an aerotech and digital aviation coordination platform. It is not the aircraft operator. Any flight is operated by the appropriately authorised operating carrier.<br>
+        This correspondence is sent through the 15D Wings™ platform on behalf of the identified broker.
+      </footer>
+    </div>
+  </body></html>`;
+}
+
+async function resolveBrokerActor(request: Request, env: Env) {
+  const origin = request.headers.get("Origin") || "";
+  const allowed = (env.BROKER_PORTAL_ORIGINS || "").split(",").map(v => v.trim()).filter(Boolean);
+  if (!origin || !allowed.includes(origin)) throw new Error("BROKER_PORTAL_ORIGIN_DENIED");
+  if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) throw new Error("MAIL_SERVICE_NOT_CONFIGURED");
+  const bearer = (request.headers.get("Authorization") || "").match(/^Bearer\\s+(.+)$/i)?.[1]?.trim();
+  if (!bearer) throw new Error("BROKER_AUTH_REQUIRED");
+
+  const admin = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const { data: authResult, error: authError } = await admin.auth.getUser(bearer);
+  const user = authResult?.user;
+  if (authError || !user?.id || !user.email_confirmed_at || !user.email) throw new Error("BROKER_AUTH_INVALID_OR_UNVERIFIED");
+
+  const { data: memberships, error: memberError } = await admin.from("broker_team_members")
+    .select("id,broker_id,is_active,member_status,password_set_at,team_admin,can_create_missions,full_name")
+    .eq("auth_user_id", user.id).limit(2);
+  if (memberError) throw new Error("BROKER_MEMBERSHIP_LOOKUP_FAILED");
+  if (memberships && memberships.length > 1) throw new Error("BROKER_MEMBERSHIP_AMBIGUOUS");
+
+  let brokerId: string | null = null;
+  let teamMemberId: string | null = null;
+  let senderName = clean(user.user_metadata?.full_name || user.email.split("@")[0], 120);
+  if (memberships?.length === 1) {
+    const member = memberships[0];
+    if (!member.is_active || member.member_status !== "ACTIVE" || !member.password_set_at) throw new Error("BROKER_TEAM_MEMBERSHIP_INACTIVE");
+    if (member.team_admin !== true && member.can_create_missions !== true) throw new Error("BROKER_MAIL_NOT_AUTHORIZED");
+    brokerId = member.broker_id;
+    teamMemberId = member.id;
+    senderName = clean(member.full_name || senderName, 120);
+  } else {
+    const { data: principal, error: principalError } = await admin.from("brokers")
+      .select("id").eq("auth_user_id", user.id).maybeSingle();
+    if (principalError || !principal?.id) throw new Error("BROKER_IDENTITY_NOT_FOUND");
+    brokerId = principal.id;
+  }
+
+  const { data: broker, error: brokerError } = await admin.from("brokers")
+    .select("id,email,full_name,company_name,organization,agency_name,platform_access_status,account_type")
+    .eq("id", brokerId).maybeSingle();
+  if (brokerError || !broker || broker.platform_access_status !== "ACTIVE") throw new Error("BROKER_ACCOUNT_NOT_ACTIVE");
+
+  const candidates = [broker.organization, broker.company_name]
+    .map((v: unknown) => clean(v, 120))
+    .filter((v: string) => v && !/^15d wings for brokers$/i.test(v));
+  const brokerBrand = candidates[0] || clean(broker.full_name, 120) || senderName;
+  return { admin, user, broker, brokerId, teamMemberId, senderName, brokerBrand, origin };
+}
+
+async function loadMission(admin: any, brokerId: string, missionId: string) {
+  const { data: mission, error } = await admin.from("missions")
+    .select("id,broker_id,client_name,client_email,status,legs,departure_airport,destination_airport,etd,pax,adults,children,infants,operator_id,created_at")
+    .eq("id", missionId).maybeSingle();
+  if (error || !mission || mission.broker_id !== brokerId) throw new Error("MISSION_NOT_FOUND_OR_NOT_OWNED");
+
+  const legs = Array.isArray(mission.legs) ? mission.legs : [];
+  const firstLeg = legs[0] || {};
+  const route = `${mission.departure_airport || firstLeg.origin || firstLeg.from || "Pending"} → ${mission.destination_airport || firstLeg.destination || firstLeg.to || "Pending"}`;
+  const scheduleValue = mission.etd || firstLeg.departure_time || firstLeg.date || null;
+  const schedule = scheduleValue ? (new Date(scheduleValue).toString() === "Invalid Date" ? clean(scheduleValue, 120) : new Date(scheduleValue).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }) + " UTC") : "Pending";
+  const passengers = Number(mission.pax ?? ((mission.adults || 0) + (mission.children || 0) + (mission.infants || 0))) || null;
+
+  let credentials: any = { ready: false };
+  const operatorId = clean(mission.operator_id, 100);
+  if (operatorId) {
+    const [{ data: operator }, { data: aocDocs }, { data: missionAircraft }] = await Promise.all([
+      admin.from("operators").select("operator_id,company_name,is_verified,is_active,status,compliance_status")
+        .eq("operator_id", operatorId).maybeSingle(),
+      admin.from("operator_document_records").select("document_number,expires_at,status,authenticity_status")
+        .eq("stakeholder_id", operatorId).eq("document_type", "AIR_OPERATOR_CERTIFICATE")
+        .eq("status", "VERIFIED").in("authenticity_status", ["VERIFIED", "INDEPENDENTLY_VERIFIED"])
+        .gt("expires_at", new Date().toISOString().slice(0, 10)).limit(1),
+      admin.from("mission_aircraft").select("tail_number,model").eq("mission_id", missionId).limit(1),
+    ]);
+
+    const operatorReady = Boolean(operator && operator.is_verified === true && operator.is_active === true
+      && operator.status === "ACTIVE"
+      && ["VERIFIED", "APPROVED", "COMPLIANT"].includes(String(operator.compliance_status || "").toUpperCase())
+      && aocDocs?.length);
+
+    if (operatorReady && missionAircraft?.[0]?.tail_number) {
+      const { data: authorisations } = await admin.from("operator_aircraft_authorizations")
+        .select("aircraft_id,verification_status,valid_from,valid_until")
+        .eq("operator_id", operatorId).eq("verification_status", "VERIFIED")
+        .lte("valid_from", new Date().toISOString())
+        .or(`valid_until.is.null,valid_until.gte.${new Date().toISOString()}`);
+      const aircraftIds = (authorisations || []).map((a: any) => a.aircraft_id);
+      if (aircraftIds.length) {
+        const { data: fleet } = await admin.from("fleet_aircraft")
+          .select("id,tail_number,model,operator_name,aoc_number,is_verified_aoc")
+          .in("id", aircraftIds).eq("is_verified_aoc", true);
+        const selected = (fleet || []).find((a: any) =>
+          String(a.tail_number).trim().toUpperCase() === String(missionAircraft[0].tail_number).trim().toUpperCase()
+          && (!missionAircraft[0].model || String(a.model).trim().toLowerCase() === String(missionAircraft[0].model).trim().toLowerCase())
+        );
+        if (selected) {
+          const doc = aocDocs[0];
+          credentials = {
+            ready: true,
+            operatorName: clean(operator.company_name, 160),
+            aocNumber: clean(doc.document_number, 100),
+            aircraftModel: clean(selected.model, 120),
+            tailNumber: clean(selected.tail_number, 40),
+          };
+        }
+      }
+    }
+  }
+
+  return {
+    mission: {
+      id: mission.id,
+      clientName: mission.client_name,
+      clientEmail: mission.client_email,
+      status: clean(mission.status, 80),
+      route,
+      schedule,
+      passengers,
+    },
+    credentials,
+  };
+}
+
+async function respondError(error: unknown, origin: string) {
+  const code = error instanceof Error ? error.message : "MAIL_OPERATION_FAILED";
+  const status =
+    code === "BROKER_PORTAL_ORIGIN_DENIED" ? 403 :
+    code === "BROKER_AUTH_REQUIRED" || code === "BROKER_AUTH_INVALID_OR_UNVERIFIED" ? 401 :
+    code === "MISSION_NOT_FOUND_OR_NOT_OWNED" ? 404 :
+    code === "BROKER_MAIL_NOT_AUTHORIZED" || code === "BROKER_TEAM_MEMBERSHIP_INACTIVE" || code === "BROKER_ACCOUNT_NOT_ACTIVE" ? 403 :
+    code === "MAIL_SERVICE_NOT_CONFIGURED" ? 503 : 400;
+  return json(status, { success: false, error: code }, origin);
+}
 
 export async function handleCommsAPI(request: Request, env: Env): Promise<Response> {
-  const payload = await request.json() as any;
-  const { eventType, to, mission_id, operator_id, metadata } = payload;
-  
-  // 1. Log or store Dashboard Notification here
-  // (In a real setup, we'd use env.schema or Supabase to write a notification row)
-  
-  // 2. Dispatch Email via Google Apps Script (GAS) Web App
-  const GAS_URL = env.GAS_WEBHOOK_URL;
-  if (!GAS_URL) {
-    return new Response(JSON.stringify({ error: "GAS Webhook not configured" }), { status: 500, headers: { "Content-Type": "application/json" } });
-  }
-
+  const origin = request.headers.get("Origin") || "";
   try {
-     const emailRecipient = to || 'ops@15dwings.com.ng';
-     const subject = `Mission Update: ${mission_id} - ${eventType}`;
-     
-     await fetch(GAS_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-            recipient: emailRecipient,
-            subject: subject,
-            body: metadata ? JSON.stringify(metadata, null, 2) : "No additional details.",
-            mission_id,
-            operator_id
-        })
-     });
-  } catch(e: any) {
-     console.error("GAS Email failed", e);
-     return new Response(JSON.stringify({ error: "Failed to reach GAS webhook", details: e.message }), { status: 502, headers: { "Content-Type": "application/json" } });
+    const actor = await resolveBrokerActor(request, env);
+    const body = await request.json() as Record<string, any>;
+    const action = clean(body.action || "send", 30).toLowerCase();
+
+    if (action === "preview") {
+      const missionId = clean(body.missionId, 80);
+      if (!missionId) return json(400, { success: false, error: "MISSION_ID_REQUIRED" }, origin);
+      const result = await loadMission(actor.admin, actor.brokerId, missionId);
+      return json(200, { success: true, ...result, brokerBrand: actor.brokerBrand }, origin);
+    }
+
+    if (action !== "send") return json(400, { success: false, error: "UNKNOWN_MAIL_ACTION" }, origin);
+    if (!env.GAS_WEBHOOK_URL) return json(503, { success: false, error: "MAIL_PROVIDER_NOT_CONFIGURED" }, origin);
+
+    const mode = clean(body.mode, 30).toUpperCase() as MailMode;
+    if (mode !== "INTRODUCTION" && mode !== "MISSION_UPDATE") return json(400, { success: false, error: "INVALID_MAIL_MODE" }, origin);
+
+    let recipientName = clean(body.recipientName, 120);
+    let recipientEmail = clean(body.recipientEmail, 254).toLowerCase();
+    let subject = clean(body.subject, 180);
+    let message = clean(body.message, 5000);
+    let mission: any = null;
+    let credentials: any = null;
+    let missionId: string | null = null;
+
+    if (mode === "MISSION_UPDATE") {
+      missionId = clean(body.missionId, 80);
+      if (!missionId) return json(400, { success: false, error: "MISSION_ID_REQUIRED" }, origin);
+      const result = await loadMission(actor.admin, actor.brokerId, missionId);
+      mission = result.mission;
+      credentials = result.credentials;
+      recipientName = clean(mission.clientName, 120);
+      recipientEmail = clean(mission.clientEmail, 254).toLowerCase();
+      subject = `15D Wings™ Mission Update | ${missionId}`;
+      message = credentials.ready
+        ? `Hello ${recipientName},\n\nThis is a coordination update concerning your 15D Wings™ mission ${missionId}.\n\nYour mission details are shown below. Operator and aircraft details are included only where the corresponding records have passed the platform's independent verification checks.\n\nFor any questions, please reply to this email and reference ${missionId}.`
+        : `Hello ${recipientName},\n\nThis is a coordination update concerning your 15D Wings™ mission ${missionId}.\n\nYour mission details are shown below. Operator and aircraft credentials have not yet passed the required independent verification checks, so no operator, AOC or aircraft registration is being represented as confirmed. This message is not a flight confirmation.\n\nFor any questions, please reply to this email and reference ${missionId}.`;
+    } else {
+      if (!isEmail(recipientEmail) || !recipientName || !subject || !message) return json(400, { success: false, error: "RECIPIENT_SUBJECT_AND_MESSAGE_REQUIRED" }, origin);
+      const credentialClaim = /\b(AOC(?:\s*(?:no\.?|number|#))?|tail[ -]?number|aircraft registration|dispatch (?:is )?(?:cleared|confirmed)|flight (?:is )?confirmed|aircraft (?:is )?(?:confirmed|locked|assigned)|operator (?:is )?(?:confirmed|assigned))\b/i;
+      if (credentialClaim.test(message)) return json(422, { success: false, error: "FLIGHT_CREDENTIALS_REQUIRE_VERIFIED_MISSION", message: "Use a mission update. Flight credentials and confirmation language can only be generated from verified mission records." }, origin);
+    }
+
+    if (!isEmail(recipientEmail)) return json(400, { success: false, error: "INVALID_RECIPIENT_EMAIL" });
+
+    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    const { count: recentCount, error: rateError } = await actor.admin.from("premium_mail_outbox")
+      .select("request_id", { count: "exact", head: true })
+      .eq("user_id", actor.user.id).gte("created_at", oneHourAgo);
+    if (rateError) throw new Error("MAIL_RATE_LIMIT_CHECK_FAILED");
+    if ((recentCount || 0) >= 30) return json(429, { success: false, error: "MAIL_RATE_LIMIT_EXCEEDED" }, origin);
+
+    const payloadHashInput = JSON.stringify({ mode, recipientEmail, subject, message, missionId, brokerId: actor.brokerId });
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(payloadHashInput));
+    const payloadHash = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, "0")).join("");
+    const duplicateSince = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+    const { data: duplicate } = await actor.admin.from("premium_mail_outbox").select("request_id,status")
+      .eq("user_id", actor.user.id).eq("payload_hash", payloadHash).gte("created_at", duplicateSince)
+      .in("status", ["processing", "sent"]).limit(1);
+    if (duplicate?.length) return json(409, { success: false, error: "DUPLICATE_EMAIL_RECENTLY_SENT" }, origin);
+
+    const requestId = crypto.randomUUID();
+    const { error: outboxError } = await actor.admin.from("premium_mail_outbox").insert({
+      request_id: requestId,
+      user_id: actor.user.id,
+      broker_id: actor.brokerId,
+      mission_id: missionId,
+      recipient_email: recipientEmail,
+      payload_hash: payloadHash,
+      mail_type: mode.toLowerCase(),
+    });
+    if (outboxError) throw new Error("MAIL_OUTBOX_WRITE_FAILED");
+
+    const htmlBody = buildEmailHtml({
+      brokerBrand: actor.brokerBrand,
+      senderName: actor.senderName,
+      subject,
+      message,
+      mission,
+      credentials,
+    });
+    const providerPayload = {
+      recipientEmail,
+      recipientName,
+      subject,
+      title: subject,
+      subtitle: "15D Wings™ | Digital Aviation Coordination",
+      badgeText: mode === "MISSION_UPDATE" ? "MISSION COORDINATION UPDATE" : "BROKER INTRODUCTION",
+      badgeCode: missionId || "15D WINGS™",
+      message: htmlBody,
+      htmlBody,
+      body: message,
+      replyToEmail: clean(actor.user.email, 254),
+      senderDisplayName: `${actor.senderName} via 15D Wings™`,
+      purpose: mode === "MISSION_UPDATE" ? "MISSION_UPDATE" : "BROKER_INTRODUCTION",
+      showImage: false,
+      showButton: false,
+      internalRecipients: "",
+    };
+
+    const { error: auditError } = await actor.admin.from("broker_access_audit").insert({
+      broker_id: actor.brokerId,
+      actor_auth_user_id: actor.user.id,
+      subject_auth_user_id: actor.user.id,
+      team_member_id: actor.teamMemberId,
+      event_type: "BROKER_EMAIL_DISPATCH_REQUESTED",
+      event_details: { request_id: requestId, mail_type: mode, mission_id: missionId, recipient_domain: recipientEmail.split("@")[1] },
+    });
+    if (auditError) {
+      await actor.admin.from("premium_mail_outbox").update({ status: "failed", provider_response: { reason: "AUDIT_WRITE_FAILED" } }).eq("request_id", requestId);
+      throw new Error("MAIL_AUDIT_WRITE_FAILED");
+    }
+
+    try {
+      const providerResponse = await fetch(env.GAS_WEBHOOK_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(providerPayload),
+      });
+      const providerText = await providerResponse.text();
+      if (!providerResponse.ok || /"success"\s*:\s*false|"error"\s*:/i.test(providerText.slice(0, 2000))) {
+        throw new Error("MAIL_PROVIDER_REJECTED");
+      }
+      await actor.admin.from("premium_mail_outbox").update({
+        status: "sent",
+        provider_response: { http_status: providerResponse.status, response_excerpt: providerText.slice(0, 500) },
+        updated_at: new Date().toISOString(),
+      }).eq("request_id", requestId);
+      await actor.admin.from("broker_access_audit").insert({
+        broker_id: actor.brokerId,
+        actor_auth_user_id: actor.user.id,
+        subject_auth_user_id: actor.user.id,
+        team_member_id: actor.teamMemberId,
+        event_type: "BROKER_EMAIL_DISPATCHED",
+        event_details: { request_id: requestId, mail_type: mode, mission_id: missionId, recipient_domain: recipientEmail.split("@")[1] },
+      });
+      return json(200, { success: true, requestId, brokerBrand: actor.brokerBrand, message: "Email accepted by the configured mail relay." }, origin);
+    } catch (providerError) {
+      await actor.admin.from("premium_mail_outbox").update({
+        status: "failed",
+        provider_response: { error: "MAIL_PROVIDER_REJECTED" },
+        updated_at: new Date().toISOString(),
+      }).eq("request_id", requestId);
+      throw new Error("MAIL_PROVIDER_REJECTED");
+    }
+  } catch (error) {
+    return respondError(error, origin);
   }
-  
-  return new Response(JSON.stringify({ success: true, message: "Comms sent successfully" }), { 
-      status: 200, 
-      headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" } 
-  });
 }
