@@ -126,7 +126,8 @@ async function resolveBrokerActor(request: Request, env: Env) {
   const candidates = [broker.organization, broker.company_name, broker.agency_name]
     .map((v: unknown) => clean(v, 120))
     .filter((v: string) => v && !/^15d wings for brokers$/i.test(v));
-  const profileName = clean(broker.full_name, 120);\n  const brokerBrand = candidates[0] || (/^(15d group principal|15d wings for brokers)$/i.test(profileName) ? senderName : profileName) || senderName;
+  const profileName = clean(broker.full_name, 120);
+  const brokerBrand = candidates[0] || (/^(15d group principal|15d wings for brokers)$/i.test(profileName) ? senderName : profileName) || senderName;
   return { admin, user, broker, brokerId, teamMemberId, senderName, brokerBrand, origin };
 }
 
@@ -213,7 +214,11 @@ async function respondError(error: unknown, origin: string) {
     code === "BROKER_AUTH_REQUIRED" || code === "BROKER_AUTH_INVALID_OR_UNVERIFIED" ? 401 :
     code === "MISSION_NOT_FOUND_OR_NOT_OWNED" ? 404 :
     code === "BROKER_MAIL_NOT_AUTHORIZED" || code === "BROKER_TEAM_MEMBERSHIP_INACTIVE" || code === "BROKER_ACCOUNT_NOT_ACTIVE" ? 403 :
-    code === "MAIL_SERVICE_NOT_CONFIGURED" || code === "MAIL_PROVIDER_NOT_CONFIGURED" ? 503 :\n    code === "MAIL_PROVIDER_REJECTED" ? 502 :\n    code === "MAIL_RATE_LIMIT_EXCEEDED" ? 429 :\n    code === "DUPLICATE_EMAIL_RECENTLY_SENT" ? 409 :\n    ["MAIL_OUTBOX_WRITE_FAILED", "MAIL_AUDIT_WRITE_FAILED", "MAIL_RATE_LIMIT_CHECK_FAILED", "BROKER_MEMBERSHIP_LOOKUP_FAILED"].includes(code) ? 500 : 400;
+    code === "MAIL_SERVICE_NOT_CONFIGURED" || code === "MAIL_PROVIDER_NOT_CONFIGURED" ? 503 :
+    code === "MAIL_PROVIDER_REJECTED" ? 502 :
+    code === "MAIL_RATE_LIMIT_EXCEEDED" ? 429 :
+    code === "DUPLICATE_EMAIL_RECENTLY_SENT" ? 409 :
+    ["MAIL_OUTBOX_WRITE_FAILED", "MAIL_AUDIT_WRITE_FAILED", "MAIL_RATE_LIMIT_CHECK_FAILED", "BROKER_MEMBERSHIP_LOOKUP_FAILED"].includes(code) ? 500 : 400;
   return json(status, { success: false, error: code }, code === "BROKER_PORTAL_ORIGIN_DENIED" ? "" : origin);
 }
 
