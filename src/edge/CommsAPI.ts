@@ -156,12 +156,12 @@ async function loadMission(admin: any, brokerId: string, missionId: string) {
         .eq("status", "VERIFIED").in("authenticity_status", ["VERIFIED", "INDEPENDENTLY_VERIFIED"])
         .gt("expires_at", new Date().toISOString().slice(0, 10)).limit(1),
       admin.from("mission_aircraft").select("tail_number,model").eq("mission_id", missionId).limit(1),
-      admin.from("mission_operator_assurance").select("pillar,assurance_status")
+      admin.from("mission_operator_assurance").select("pillar,assurance_status,verified_at,verified_by")
         .eq("mission_id", missionId).eq("operator_id", operatorId).in("pillar", ["AIRCRAFT", "SOURCE_CONFIDENCE"]),
     ]);
 
     const missionAssuranceReady = ["AIRCRAFT", "SOURCE_CONFIDENCE"].every(pillar =>
-      (assuranceRows || []).some((row: any) => row.pillar === pillar && row.assurance_status === "VERIFIED")
+      (assuranceRows || []).some((row: any) => row.pillar === pillar && row.assurance_status === "VERIFIED" && Boolean(row.verified_at) && Boolean(row.verified_by))
     );
     const aocDoc = aocDocs?.[0] || null;
     let aocOrganisation: any = null;
@@ -184,8 +184,9 @@ async function loadMission(admin: any, brokerId: string, missionId: string) {
 
     if (operatorReady && missionAircraft?.[0]?.tail_number) {
       const { data: authorisations } = await admin.from("operator_aircraft_authorizations")
-        .select("aircraft_id,verification_status,valid_from,valid_until")
+        .select("aircraft_id,verification_status,valid_from,valid_until,verified_at,verified_by")
         .eq("operator_id", operatorId).eq("verification_status", "VERIFIED")
+        .not("verified_at", "is", null).not("verified_by", "is", null)
         .lte("valid_from", new Date().toISOString())
         .or(`valid_until.is.null,valid_until.gte.${new Date().toISOString()}`);
       const aircraftIds = (authorisations || []).map((a: any) => a.aircraft_id);
