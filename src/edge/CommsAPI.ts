@@ -123,7 +123,7 @@ async function resolveBrokerActor(request: Request, env: Env) {
     .eq("id", brokerId).maybeSingle();
   if (brokerError || !broker || broker.platform_access_status !== "ACTIVE") throw new Error("BROKER_ACCOUNT_NOT_ACTIVE");
 
-  const candidates = [broker.organization, broker.company_name]
+  const candidates = [broker.organization, broker.company_name, broker.agency_name]
     .map((v: unknown) => clean(v, 120))
     .filter((v: string) => v && !/^15d wings for brokers$/i.test(v));
   const profileName = clean(broker.full_name, 120);\n  const brokerBrand = candidates[0] || (/^(15d group principal|15d wings for brokers)$/i.test(profileName) ? senderName : profileName) || senderName;
@@ -240,7 +240,7 @@ export async function handleCommsAPI(request: Request, env: Env): Promise<Respon
     let recipientName = clean(body.recipientName, 120);
     let recipientEmail = clean(body.recipientEmail, 254).toLowerCase();
     let subject = clean(body.subject, 180);
-    let message = String(body.message ?? "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").trim().slice(0, 5000);
+    let message = String(body.message ?? "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").trim().slice(0, 5000);\n    const parseRecipients = (value: unknown) => Array.isArray(value) ? value.map(v => clean(v, 254).toLowerCase()).filter(Boolean) : [];\n    let cc = parseRecipients(body.cc);\n    let bcc = parseRecipients(body.bcc);
     let mission: any = null;
     let credentials: any = null;
     let missionId: string | null = null;
@@ -272,7 +272,7 @@ export async function handleCommsAPI(request: Request, env: Env): Promise<Respon
     if (rateError) throw new Error("MAIL_RATE_LIMIT_CHECK_FAILED");
     if ((recentCount || 0) >= 30) return json(429, { success: false, error: "MAIL_RATE_LIMIT_EXCEEDED" }, origin);
 
-    const payloadHashInput = JSON.stringify({ mode, recipientEmail, subject, message, missionId, brokerId: actor.brokerId });
+    const payloadHashInput = JSON.stringify({ mode, recipientEmail, cc, bcc, subject, message, missionId, brokerId: actor.brokerId });
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(payloadHashInput));
     const payloadHash = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, "0")).join("");
     const duplicateSince = new Date(Date.now() - 2 * 60 * 1000).toISOString();
@@ -326,7 +326,7 @@ export async function handleCommsAPI(request: Request, env: Env): Promise<Respon
       subject_auth_user_id: actor.user.id,
       team_member_id: actor.teamMemberId,
       event_type: "BROKER_EMAIL_DISPATCH_REQUESTED",
-      event_details: { request_id: requestId, mail_type: mode, mission_id: missionId, recipient_domain: recipientEmail.split("@")[1] },
+      event_details: { request_id: requestId, mail_type: mode, mission_id: missionId, recipient_domain: recipientEmail.split("@")[1], cc_count: cc.length, bcc_count: bcc.length },
     });
     if (auditError) {
       await actor.admin.from("premium_mail_outbox").update({ status: "rejected", provider_response: { reason: "AUDIT_WRITE_FAILED" } }).eq("request_id", requestId);
