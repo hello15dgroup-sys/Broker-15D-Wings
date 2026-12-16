@@ -175,6 +175,7 @@ async function loadMission(admin: any, brokerId: string, missionId: string) {
       && aocOrganisation.orm_operator_id === operator.id
       && aocOrganisation.standing === "ACTIVE"
       && aocOrganisation.closure_status === "NONE"
+      && Boolean(clean(aocOrganisation.legal_name, 180))
       && String(aocOrganisation.aoc_number || "").trim().toUpperCase() === String(aocDoc.document_number || "").trim().toUpperCase());
     const operatorReady = Boolean(operator && operator.is_verified === true && operator.is_active === true
       && operator.status === "ACTIVE"
