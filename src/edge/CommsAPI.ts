@@ -1,7 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import type { Env } from "./index";
 
-type MailMode = "INTRODUCTION" | "MISSION_UPDATE";
+type MailMode = "INTRODUCTION" | "MISSION_UPDATE" | "INTERNAL_AUDIT" | "OPERATOR_INVITATION";
 
 const json = (status: number, body: Record<string, unknown>, origin = "") =>
   new Response(JSON.stringify(body), {
@@ -120,7 +120,7 @@ async function resolveBrokerActor(request: Request, env: Env) {
   }
 
   const { data: broker, error: brokerError } = await admin.from("brokers")
-    .select("id,email,full_name,company_name,organization,agency_name,platform_access_status,account_type")
+    .select("id,email,full_name,company_name,organization,agency_name,referral_code,platform_access_status,account_type")
     .eq("id", brokerId).maybeSingle();
   if (brokerError || !broker || broker.platform_access_status !== "ACTIVE") throw new Error("BROKER_ACCOUNT_NOT_ACTIVE");
 
@@ -234,8 +234,8 @@ async function respondError(error: unknown, origin: string) {
   const status =
     code === "BROKER_PORTAL_ORIGIN_DENIED" ? 403 :
     code === "BROKER_AUTH_REQUIRED" || code === "BROKER_AUTH_INVALID_OR_UNVERIFIED" ? 401 :
-    code === "MISSION_NOT_FOUND_OR_NOT_OWNED" ? 404 :
-    code === "BROKER_MAIL_NOT_AUTHORIZED" || code === "BROKER_TEAM_MEMBERSHIP_INACTIVE" || code === "BROKER_ACCOUNT_NOT_ACTIVE" ? 403 :
+    code === "MISSION_NOT_FOUND_OR_NOT_OWNED" || code === "OPERATOR_INVITATION_NOT_FOUND" ? 404 :
+    code === "BROKER_MAIL_NOT_AUTHORIZED" || code === "BROKER_TEAM_MEMBERSHIP_INACTIVE" || code === "BROKER_ACCOUNT_NOT_ACTIVE" || code === "OPERATOR_INVITATION_NOT_ALLOWED" || code === "INTERNAL_AUDIT_RECIPIENT_DENIED" ? 403 :
     code === "MAIL_SERVICE_NOT_CONFIGURED" || code === "MAIL_PROVIDER_NOT_CONFIGURED" ? 503 :
     code === "MAIL_PROVIDER_REJECTED" ? 502 :
     code === "MAIL_RATE_LIMIT_EXCEEDED" ? 429 :
@@ -262,7 +262,7 @@ export async function handleCommsAPI(request: Request, env: Env): Promise<Respon
     if (!env.GAS_WEBHOOK_URL) return json(503, { success: false, error: "MAIL_PROVIDER_NOT_CONFIGURED" }, origin);
 
     const mode = clean(body.mode, 30).toUpperCase() as MailMode;
-    if (mode !== "INTRODUCTION" && mode !== "MISSION_UPDATE") return json(400, { success: false, error: "INVALID_MAIL_MODE" }, origin);
+    if (!["INTRODUCTION", "MISSION_UPDATE", "INTERNAL_AUDIT", "OPERATOR_INVITATION"].includes(mode)) return json(400, { success: false, error: "INVALID_MAIL_MODE" }, origin);
 
     let recipientName = clean(body.recipientName, 120);
     let recipientEmail = clean(body.recipientEmail, 254).toLowerCase();
