@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { copyToClipboard } from '../../lib/utils';
-import { sendGasEmail } from '../../lib/premiumMailer';
+import { sendOperatorInvitation } from '../../lib/premiumMailer';
 import { BrokerVerificationWidget } from './BrokerVerificationWidget';
 import { BrokerKycHub } from './BrokerKycHub';
 
@@ -187,19 +187,10 @@ export const OperatorOnboardingModal: React.FC<OperatorOnboardingModalProps> = (
       if (!error) {
         // Dispatch GAS mailer to airline operator
         try {
-          await sendGasEmail({
-            recipientName: operatorName.trim() || 'Executive Operator',
-            recipientEmail: emailTrim,
-            title: 'LICENSED AIRLINE OPERATOR INVITATION',
-            subtitle: '15D WINGS EXECUTIVE BROKER NETWORK',
-            badgeText: 'CARRIER ONBOARDING INVITE',
-            badgeCode: 'AOC-INVITE',
-            message: `You have been invited by broker ID ${effectiveBrokerId} (Referral Code: ${refCode}) to join the 15D Wings licensed carrier network. Please complete your AOC verification and fleet registration on airlines.15dwings.com.ng.`,
-            portalUrl: `https://airlines.15dwings.com.ng/onboard?ref=${refCode}&broker=${effectiveBrokerId}`,
-            internalRecipients: 'hello.15dgroup@gmail.com,15dwingsltd@gmail.com'
-          });
+          await sendOperatorInvitation(data.id);
         } catch (mailErr) {
-          console.warn('GAS mailer notification note:', mailErr);
+          console.warn('Operator invitation mail relay error:', mailErr);
+          setEmailError('The operator record was created, but the invitation email could not be sent. Check the broker referral code and contact 15D support to retry the invitation.');
         }
 
         setInviteSuccess(true);

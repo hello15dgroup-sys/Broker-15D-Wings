@@ -4,7 +4,6 @@ import {
   Plus, Trash2, Check, Sparkles
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { sendPremiumEmail as sendGasEmail } from '../lib/premiumMailer';
 import { db } from '../firebase';
 import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
 
@@ -499,18 +498,8 @@ export default function OVEGateway({ operatorId, onStateUpdated }: OVEGatewayPro
         })
       }).catch(err => console.error("Mail engine notification error:", err));
 
-      // Trigger modern GAS Email relay
-      sendGasEmail({
-        recipientName: opsIdentity.flightOpsName || "Operations Officer",
-        recipientEmail: opsIdentity.flightOpsEmail || "ops@wings15d.gov",
-        subject: "Wings 15D - Compliance Portfolio Under Review",
-        messagePayload: `Your aviation credentials and operating permits have been successfully uploaded and locked for live verification.<br><br><b>Permit AOC Number:</b> ${legalData.aocNumber}<br><b>Chief Pilot:</b> ${opsIdentity.chiefPilotName || "N/A"}<br><b>Total Aircraft registered:</b> ${fleetList.length}<br><br>The Strategic Intelligence Unit is evaluating your coordinates. You will receive an operational FIT clearance report shortly.`,
-        purpose: 'AIRCRAFT_VERIFICATION',
-        meta: {
-          operatorId: operatorId,
-          clearanceStatus: 'UNDER_VERIFICATION'
-        }
-      });
+      // Verification notification is sent by the existing server-side verification-notice route above.
+
     }, 1200);
   };
 

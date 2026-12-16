@@ -15,7 +15,7 @@ import {
   FileText
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { sendPremiumEmail } from '../lib/premiumMailer';
+import { sendInternalAuditEmail } from '../lib/premiumMailer';
 
 export interface UserProfileData {
   legalFirstName: string;
@@ -210,20 +210,12 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       // If verified account changed identity, trigger the mandatory foul play alert email to admin
       if (isVerified && hasIdentityChanged) {
         const foulPlayAuditPayload = {
-          recipientEmail: 'security@15dwings.internal',
-          recipientName: '15D Wings Mission Control Security Desk',
-          title: 'SECURITY AUDIT: FOUL PLAY DETECTED // IDENTITY ALTERATION',
-          subtitle: 'GOVERNANCE LAW §4.9 • VERIFIED ACCOUNT BREACH NOTICE',
-          badgeText: 'FOUL PLAY ALERT',
-          badgeCode: 'AUDIT-SEC-409',
-          message: `CRITICAL AUDIT: A verified broker account (${userEmail}) has initiated an unauthorized alteration of locked legal identity credentials.\n\nPREVIOUS VERIFIED IDENTITY:\n• Name: ${originalProfile?.legalFirstName} ${originalProfile?.legalLastName}\n• Organization: ${originalProfile?.organization}\n• Date of Birth: ${originalProfile?.dateOfBirth}\n\nATTEMPTED NEW IDENTITY:\n• Name: ${firstName.trim()} ${lastName.trim()}\n• Organization: ${organization.trim()}\n• Date of Birth: ${dateOfBirth}\n\nAudit timestamp: ${new Date().toISOString()}.\nIP/Session telemetry flagged for investigation.`,
-          internalRecipients: 'security@15dwings.internal',
-          showImage: false,
-          showButton: false
+          subject: 'SECURITY AUDIT: VERIFIED IDENTITY CHANGE REQUEST',
+          message: `A verified broker account (${userEmail}) attempted to alter locked legal identity credentials.\n\nPrevious verified identity: ${originalProfile?.legalFirstName} ${originalProfile?.legalLastName}; organisation: ${originalProfile?.organization}.\n\nRequested identity: ${firstName.trim()} ${lastName.trim()}; organisation: ${organization.trim()}.\n\nThe full identity record remains in the secured platform audit trail. Audit timestamp: ${new Date().toISOString()}.`
         };
 
         try {
-          await sendPremiumEmail(foulPlayAuditPayload);
+          await sendInternalAuditEmail({ auditType: 'SECURITY_AUDIT', ...foulPlayAuditPayload });
           console.warn('[Security Audit] Foul play alert dispatched to Mission Control Security.');
         } catch (mailErr) {
           console.error('[Security Audit] Mail dispatch warning:', mailErr);
