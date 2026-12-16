@@ -289,6 +289,38 @@ export async function handleCommsAPI(request: Request, env: Env): Promise<Respon
       message = credentials.ready
         ? `Hello ${recipientName},\n\nThis is a coordination update concerning your 15D Wings™ mission ${missionId}.\n\nYour mission details are shown below. Operator and aircraft details are included only where the corresponding records have passed the platform's independent verification checks.\n\nFor any questions, please reply to this email and reference ${missionId}.`
         : `Hello ${recipientName},\n\nThis is a coordination update concerning your 15D Wings™ mission ${missionId}.\n\nYour mission details are shown below. Operator and aircraft credentials have not yet passed the required independent verification checks, so no operator, AOC or aircraft registration is being represented as confirmed. This message is not a flight confirmation.\n\nFor any questions, please reply to this email and reference ${missionId}.`;
+    } else if (mode === "INTERNAL_AUDIT") {
+      const auditType = clean(body.auditType, 40).toUpperCase();
+      const allowedRecipient = auditType === "SECURITY_AUDIT" ? "security@15dwings.internal"
+        : auditType === "KYC_AUDIT" ? "ops@15dwings.com.ng" : null;
+      if (!allowedRecipient || (body.recipientEmail && clean(body.recipientEmail, 254).toLowerCase() !== allowedRecipient)) {
+        return json(403, { success: false, error: "INTERNAL_AUDIT_RECIPIENT_DENIED" }, origin);
+      }
+      recipientEmail = allowedRecipient;
+      recipientName = auditType === "SECURITY_AUDIT" ? "15D Wings™ Security Desk" : "15D Wings™ Operations Desk";
+      subject = clean(body.subject || body.title, 180);
+      message = String(body.message ?? body.messagePayload ?? "").replace(/\r\n?/g, "\n")
+        .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").trim().slice(0, 5000);
+      cc = [];
+      bcc = [];
+      if (!subject || !message) return json(400, { success: false, error: "INTERNAL_AUDIT_CONTENT_REQUIRED" }, origin);
+    } else if (mode === "OPERATOR_INVITATION") {
+      const operatorRecordId = clean(body.operatorRecordId, 80);
+      if (!operatorRecordId) return json(400, { success: false, error: "OPERATOR_RECORD_ID_REQUIRED" }, origin);
+      const { data: operator, error: operatorError } = await actor.admin.from("operators")
+        .select("id,company_name,contact_email,onboarded_by_broker_id,is_verified")
+        .eq("id", operatorRecordId).eq("onboarded_by_broker_id", actor.brokerId).maybeSingle();
+      if (operatorError) throw new Error("OPERATOR_INVITATION_LOOKUP_FAILED");
+      if (!operator) throw new Error("OPERATOR_INVITATION_NOT_FOUND");
+      if (operator.is_verified === true) throw new Error("OPERATOR_INVITATION_NOT_ALLOWED");
+      if (!actor.broker.referral_code) throw new Error("BROKER_REFERRAL_CODE_MISSING");
+      recipientEmail = clean(operator.contact_email, 254).toLowerCase();
+      recipientName = clean(operator.company_name, 120);
+      subject = "Invitation to complete operator onboarding | 15D Wings™";
+      const portalUrl = `https://airlines.15dwings.com.ng/onboard?ref=${encodeURIComponent(actor.broker.referral_code)}&broker=${encodeURIComponent(actor.brokerId)}`;
+      message = `Hello ${recipientName},\n\nYour organisation has been invited by ${actor.brokerBrand} to complete its operator onboarding with 15D Wings™.\n\nPlease use the secure onboarding page below to submit the required organisation, AOC and fleet information for independent verification:\n${portalUrl}\n\n15D Wings™ is an aerotech and digital aviation coordination platform. This invitation does not mean that your organisation, AOC, aircraft or operating authority has already been verified or approved.`;
+      cc = [];
+      bcc = [];
     } else {
       if (!isEmail(recipientEmail) || !recipientName || !subject || !message) return json(400, { success: false, error: "RECIPIENT_SUBJECT_AND_MESSAGE_REQUIRED" }, origin);
       if (cc.length > 10 || bcc.length > 10 || [...cc, ...bcc].some(email => !isEmail(email)) || new Set([recipientEmail, ...cc, ...bcc]).size !== 1 + cc.length + bcc.length) return json(400, { success: false, error: "INVALID_CC_BCC_RECIPIENTS" }, origin);
