@@ -240,7 +240,7 @@ async function respondError(error: unknown, origin: string) {
     code === "MAIL_PROVIDER_REJECTED" ? 502 :
     code === "MAIL_RATE_LIMIT_EXCEEDED" ? 429 :
     code === "DUPLICATE_EMAIL_RECENTLY_SENT" ? 409 :
-    ["MAIL_OUTBOX_WRITE_FAILED", "MAIL_AUDIT_WRITE_FAILED", "MAIL_RATE_LIMIT_CHECK_FAILED", "BROKER_MEMBERSHIP_LOOKUP_FAILED"].includes(code) ? 500 : 400;
+    ["MAIL_OUTBOX_WRITE_FAILED", "MAIL_AUDIT_WRITE_FAILED", "MAIL_RATE_LIMIT_CHECK_FAILED", "BROKER_MEMBERSHIP_LOOKUP_FAILED", "OPERATOR_INVITATION_LOOKUP_FAILED"].includes(code) ? 500 : 400;
   return json(status, { success: false, error: code }, code === "BROKER_PORTAL_ORIGIN_DENIED" ? "" : origin);
 }
 
@@ -354,7 +354,7 @@ export async function handleCommsAPI(request: Request, env: Env): Promise<Respon
       mission_id: missionId,
       recipient_email: recipientEmail,
       payload_hash: payloadHash,
-      mail_type: mode === "MISSION_UPDATE" ? "mission" : "broker_intro",
+      mail_type: mode === "MISSION_UPDATE" ? "mission" : mode === "INTRODUCTION" ? "broker_intro" : mode === "INTERNAL_AUDIT" ? "internal_audit" : "operator_invitation",
     });
     if (outboxError) throw new Error("MAIL_OUTBOX_WRITE_FAILED");
 
@@ -374,14 +374,14 @@ export async function handleCommsAPI(request: Request, env: Env): Promise<Respon
       subject,
       title: subject,
       subtitle: "15D Wings™ | Digital Aviation Coordination",
-      badgeText: mode === "MISSION_UPDATE" ? "MISSION COORDINATION UPDATE" : "BROKER INTRODUCTION",
-      badgeCode: missionId || "15D WINGS™",
+      badgeText: mode === "MISSION_UPDATE" ? "MISSION COORDINATION UPDATE" : mode === "INTRODUCTION" ? "BROKER INTRODUCTION" : mode === "INTERNAL_AUDIT" ? "INTERNAL AUDIT NOTICE" : "OPERATOR ONBOARDING INVITATION",
+      badgeCode: missionId || (mode === "OPERATOR_INVITATION" ? "OPERATOR-INVITATION" : "15D WINGS™"),
       message: htmlBody,
       htmlBody,
       body: message,
       replyToEmail: clean(actor.user.email, 254),
       senderDisplayName: `${actor.senderName} via 15D Wings™`,
-      purpose: mode === "MISSION_UPDATE" ? "MISSION_UPDATE" : "BROKER_INTRODUCTION",
+      purpose: mode === "MISSION_UPDATE" ? "MISSION_UPDATE" : mode === "INTRODUCTION" ? "BROKER_INTRODUCTION" : mode === "INTERNAL_AUDIT" ? "INTERNAL_AUDIT" : "OPERATOR_INVITATION",
       showImage: false,
       showButton: false,
       internalRecipients: "",
