@@ -48,7 +48,8 @@ function buildEmailHtml(args: {
       ${credentials?.ready ? `
         <div style="border-top:1px solid #dbe3ed;margin-top:14px;padding-top:14px;font-size:13px;line-height:1.8;color:#334155">
           <strong>Operating carrier:</strong> ${escapeHtml(credentials.operatorName)}<br>
-          <strong>AOC:</strong> ${escapeHtml(credentials.aocNumber)}<br>
+          <strong>AOC holder:</strong> ${escapeHtml(credentials.aocHolderName)}<br>
+          <strong>AOC number:</strong> ${escapeHtml(credentials.aocNumber)}<br>
           <strong>Authorised aircraft:</strong> ${escapeHtml(credentials.aircraftModel)} (${escapeHtml(credentials.tailNumber)})
         </div>` : `
         <div style="border-top:1px solid #dbe3ed;margin-top:14px;padding-top:14px;font-size:12px;line-height:1.6;color:#92400e">
