@@ -17,7 +17,7 @@ const json = (status: number, body: Record<string, unknown>, origin = "") =>
 const clean = (value: unknown, max = 4000) =>
   String(value ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max);
 
-const escapeHtml = (value: unknown) => String(value ?? "").replace(/[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]/g, "").slice(0, 12000)
+const escapeHtml = (value: unknown) => String(value ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").slice(0, 12000)
   .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
   .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
@@ -240,7 +240,7 @@ export async function handleCommsAPI(request: Request, env: Env): Promise<Respon
     let recipientName = clean(body.recipientName, 120);
     let recipientEmail = clean(body.recipientEmail, 254).toLowerCase();
     let subject = clean(body.subject, 180);
-    let message = String(body.message ?? "").replace(/\\r\\n?/g, "\\n").replace(/[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]/g, "").trim().slice(0, 5000);
+    let message = String(body.message ?? "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").trim().slice(0, 5000);
     let mission: any = null;
     let credentials: any = null;
     let missionId: string | null = null;
