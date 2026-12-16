@@ -176,8 +176,10 @@ async function loadMission(admin: any, brokerId: string, missionId: string) {
       && aocOrganisation.standing === "ACTIVE"
       && aocOrganisation.closure_status === "NONE"
       && Boolean(clean(aocOrganisation.legal_name, 180))
+      && Boolean(clean(aocOrganisation.aoc_number, 100))
+      && Boolean(clean(aocDoc.document_number, 100))
       && String(aocOrganisation.aoc_number || "").trim().toUpperCase() === String(aocDoc.document_number || "").trim().toUpperCase());
-    const operatorReady = Boolean(operator && operator.is_verified === true && operator.is_active === true
+    const operatorReady = Boolean(operator && Boolean(clean(operator.company_name, 160)) && operator.is_verified === true && operator.is_active === true
       && operator.status === "ACTIVE"
       && ["VERIFIED", "APPROVED", "COMPLIANT"].includes(String(operator.compliance_status || "").toUpperCase())
       && aocDoc && organisationReady && missionAssuranceReady);
