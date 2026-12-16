@@ -354,7 +354,7 @@ export async function handleCommsAPI(request: Request, env: Env): Promise<Respon
         subject_auth_user_id: actor.user.id,
         team_member_id: actor.teamMemberId,
         event_type: "BROKER_EMAIL_DISPATCHED",
-        event_details: { request_id: requestId, mail_type: mode, mission_id: missionId, recipient_domain: recipientEmail.split("@")[1] },
+        event_details: { request_id: requestId, mail_type: mode, mission_id: missionId, recipient_domain: recipientEmail.split("@")[1], cc_count: cc.length, bcc_count: bcc.length },
       });
       return json(200, { success: true, requestId, brokerBrand: actor.brokerBrand, message: "Email accepted by the configured mail relay." }, origin);
     } catch (providerError) {
