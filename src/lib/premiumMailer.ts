@@ -24,6 +24,7 @@ export interface PremiumMissionPreview {
   credentials: {
     ready: boolean;
     operatorName?: string;
+    aocHolderName?: string;
     aocNumber?: string;
     aircraftModel?: string;
     tailNumber?: string;
