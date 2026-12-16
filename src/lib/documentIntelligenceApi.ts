@@ -306,7 +306,7 @@ STORAGE AUDIT:
 - Secure Access URL: ${storageUrl}
 - Event ID: ${data.event_id || 'EVT-KYC-' + Date.now()}
 
-This record has been indexed on the 15D Wings Clearinghouse and Cloudflare Document Intelligence Worker.
+This record has been processed by the 15D Wings™ document intelligence and verification workflow.
 `.trim();
 
     await sendInternalAuditEmail({
