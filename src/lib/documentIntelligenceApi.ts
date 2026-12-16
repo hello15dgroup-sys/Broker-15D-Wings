@@ -4,7 +4,7 @@
  * Base URL: https://document-api.15dwingsltd.workers.dev
  */
 
-import { sendGasEmail } from './premiumMailer';
+import { sendInternalAuditEmail } from './premiumMailer';
 
 export const DOCUMENT_API_BASE_URL =
   (import.meta as any).env?.VITE_DOCUMENT_API ||
@@ -309,20 +309,13 @@ STORAGE AUDIT:
 This record has been indexed on the 15D Wings Clearinghouse and Cloudflare Document Intelligence Worker.
 `.trim();
 
-    await sendGasEmail({
-      recipientName: '15D Wings Operations Flight Desk',
-      recipientEmail: 'ops@15dwings.com.ng',
-      internalRecipients: 'ops@15dwings.com.ng,chubiyoyunusa845@gmail.com,hello.15dgroup@gmail.com',
-      title: 'BROKER KYC DOCUMENT VERIFICATION AUDIT',
-      subtitle: `${doc_type || 'KYC Document'} • ${decision} • Expiry: ${extractedExpiry || 'N/A'}`,
-      badgeText: isApproved ? 'KYC VERIFIED' : 'KYC AUDIT FLAGGED',
-      badgeCode: decision,
+    await sendInternalAuditEmail({
+      auditType: 'KYC_AUDIT',
+      subject: `BROKER KYC DOCUMENT VERIFICATION AUDIT | ${doc_type || 'Document'} | ${decision}`,
       message: auditMessage,
-      showImage: false,
-      showButton: false
     });
 
-    console.log('[KYC Audit] ✓ Result notification email dispatched to ops@15dwings.com.ng via GAS mailer.');
+    console.log('[KYC Audit] ✓ Result notification email dispatched to ops@15dwings.com.ng through the authenticated 15D Wings™ mail relay.');
   } catch (emailErr) {
     console.warn('[KYC Audit] GAS mailer notification notice:', emailErr);
   }
