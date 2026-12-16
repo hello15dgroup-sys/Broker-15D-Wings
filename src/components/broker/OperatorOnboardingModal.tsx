@@ -189,7 +189,8 @@ export const OperatorOnboardingModal: React.FC<OperatorOnboardingModalProps> = (
         try {
           await sendOperatorInvitation(data.id);
         } catch (mailErr) {
-          console.warn('GAS mailer notification note:', mailErr);
+          console.warn('Operator invitation mail relay error:', mailErr);
+          setEmailError('The operator record was created, but the invitation email could not be sent. Check the broker referral code and contact 15D support to retry the invitation.');
         }
 
         setInviteSuccess(true);
