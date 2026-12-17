@@ -523,7 +523,7 @@ select
   f.asset_code as currency_code,
   a.account_code,
   a.account_name,
-  coalesce(sum(e.credit_amount - e.debit_amount),0)::numeric(24,8) as balance
+  coalesce(sum(e.credit_amount - e.debit_amount) filter (where j.id is not null),0)::numeric(24,8) as balance
 from public.financial_ledger_accounts a
 join public.financial_assets f on f.id=a.asset_id
 left join public.financial_ledger_entries e on e.ledger_account_id=a.id and e.asset_id=a.asset_id
@@ -531,6 +531,10 @@ left join public.financial_journals j on j.id=e.journal_id and j.journal_status=
 where a.owner_scope='BROKER'
   and a.account_code in ('BROKER_COMMISSION_PENDING','BROKER_AVAILABLE','BROKER_RESERVED')
 group by a.broker_id,a.asset_id,f.asset_code,a.account_code,a.account_name;
+revoke all on public.broker_wallet_balances from anon, authenticated;
+grant select on public.broker_wallet_balances to service_role;
+revoke all on function public.post_broker_commission_accrual() from public, anon, authenticated;
+revoke all on function public.guard_broker_commission_settlement() from public, anon, authenticated;
 
 -- No client-facing direct table access: all writes and sensitive reads go through
 -- authenticated Worker endpoints and service-role-only database operations.
