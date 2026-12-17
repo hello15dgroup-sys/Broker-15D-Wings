@@ -646,6 +646,8 @@ begin
     instruction_status='PAID',verification_reference=trim(p_verification_reference),
     verified_by_auth_user_id=p_verified_by_auth_user_id,verified_at=now(),updated_at=now()
   where id=p_instruction_id;
+  update public.broker_mission_payment_claims set claim_status='PAID',updated_at=now()
+    where id=v_instruction.payment_claim_id;
 
   insert into public.broker_financial_events
     (broker_id,mission_id,asset_id,event_type,event_status,amount,currency_code,
