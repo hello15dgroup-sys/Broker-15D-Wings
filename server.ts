@@ -255,7 +255,7 @@ async function startServer() {
     if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
       return respond(503, { success: false, error: 'BROKER_FINANCE_SERVICE_NOT_CONFIGURED', message: 'Broker financial access is temporarily unavailable.' });
     }
-    const bearer = String(req.headers.authorization || '').replace(/^Bearer\\s+/i, '').trim();
+    const bearer = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
     if (!bearer) return respond(401, { success: false, error: 'BROKER_AUTH_REQUIRED' });
 
     try {
