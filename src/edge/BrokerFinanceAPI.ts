@@ -435,6 +435,25 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
   if (instructionError) throw instructionError;
   if (!instruction) return json(200, { success: true, ignored: true, reason: "UNMAPPED_MISSION_PAYMENT_ADDRESS" });
 
+  if (eventName.startsWith("deposit.failed") || eventName.startsWith("deposit.rejected")) {
+    await admin.from("broker_mission_payment_instructions").update({
+      instruction_status: "REVIEW_REQUIRED", updated_at: new Date().toISOString(),
+    }).eq("id", instruction.id).neq("instruction_status", "PAID");
+    const { data: failureProvider } = await admin.from("financial_providers").select("id").eq("provider_code", "QUIDAX").maybeSingle();
+    if (failureProvider) {
+      const { error: failedEventError } = await admin.from("broker_financial_events").insert({
+        broker_id: instruction.broker_id, mission_id: instruction.mission_id, provider_id: failureProvider.id,
+        provider_account_id: instruction.financial_account_id, asset_id: instruction.asset_id, network_id: instruction.network_id,
+        event_type: "COLLECTION_REVERSED", event_status: "FAILED", amount: Number(data.amount || 0), currency_code: currency,
+        provider_event_reference: `${depositId}:${eventName}`,
+        idempotency_key: `quidax:deposit-failed:${quidaxUserId}:${depositId}:${eventName}`,
+        event_metadata: { event: eventName, provider_status: data.status || null, reason: data.reason || null },
+      });
+      if (failedEventError && failedEventError.code !== "23505") throw failedEventError;
+    }
+    return json(200, { success: true, failed: true, instruction_status: "REVIEW_REQUIRED" });
+  }
+
   const { data: provider } = await admin.from("financial_providers").select("id").eq("provider_code", "QUIDAX").maybeSingle();
   if (!provider) return json(503, { success: false, error: "QUIDAX_PROVIDER_RECORD_MISSING" });
 
