@@ -280,4 +280,58 @@ grant all on public.broker_financial_profiles, public.broker_financial_accounts,
   public.broker_financial_events, public.broker_withdrawal_requests
 to service_role;
 
+-- Register Quidax as the primary digital-asset provider, but keep it non-operational
+-- until 15D configures credentials, provider onboarding, asset/network and jurisdiction approvals.
+insert into public.financial_providers
+  (provider_code, display_name, provider_category, operating_status, supported_jurisdictions, integration_metadata)
+values
+  ('QUIDAX', 'Quidax', 'DIGITAL_ASSET_CUSTODY', 'PENDING_REVIEW', array[]::text[],
+   jsonb_build_object('integration', 'BROKER_STABLECOIN', 'execution_mode', 'API', 'primary_for_brokers', true, 'credentials_configured', false))
+on conflict (provider_code) do nothing;
+
+insert into public.financial_provider_capabilities
+  (provider_id, capability_code, capability_status, limits, capability_metadata)
+select p.id, c.capability_code, 'PENDING_REVIEW', '{}'::jsonb,
+       jsonb_build_object('scope', 'BROKER', 'requires_provider_credentials', true, 'requires_country_asset_network_approval', true)
+from public.financial_providers p
+cross join (values
+  ('CREATE_CUSTOMER'),
+  ('PROVISION_CUSTODY_ACCOUNT'),
+  ('PROVISION_DEPOSIT_ADDRESS'),
+  ('READ_CUSTODY_BALANCE'),
+  ('PROCESS_STABLECOIN_DEPOSIT'),
+  ('SUBMIT_STABLECOIN_WITHDRAWAL'),
+  ('WEBHOOK_EVENTS'),
+  ('RECONCILIATION')
+) as c(capability_code)
+where p.provider_code = 'QUIDAX'
+  and not exists (
+    select 1 from public.financial_provider_capabilities existing
+    where existing.provider_id = p.id
+      and existing.capability_code = c.capability_code
+      and existing.asset_id is null
+      and existing.network_id is null
+      and existing.jurisdiction_code = 'GLOBAL'
+  );
+
+create or replace function public.reject_broker_financial_event_mutation()
+returns trigger
+language plpgsql
+set search_path = public
+as $
+begin
+  raise exception 'BROKER_FINANCIAL_EVENTS_ARE_APPEND_ONLY';
+end;
+$;
+
+drop trigger if exists broker_financial_events_append_only on public.broker_financial_events;
+create trigger broker_financial_events_append_only
+before update or delete on public.broker_financial_events
+for each row execute function public.reject_broker_financial_event_mutation();
+
+drop trigger if exists broker_pricing_snapshots_append_only on public.broker_pricing_snapshots;
+create trigger broker_pricing_snapshots_append_only
+before update or delete on public.broker_pricing_snapshots
+for each row execute function public.reject_broker_financial_event_mutation();
+
 commit;
