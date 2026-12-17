@@ -112,6 +112,8 @@ create table if not exists public.broker_financial_account_provisioning_requests
   request_status text not null default 'AWAITING_PROVIDER_CONFIGURATION'
     check (request_status in ('AWAITING_PROVIDER_CONFIGURATION','QUEUED','SUBMITTED','PROVISIONING','ACTIVE','FAILED','CANCELLED')),
   provider_request_reference text,
+  provider_customer_reference text,
+  provider_address_reference text,
   failure_code text,
   failure_message text,
   request_metadata jsonb not null default '{}'::jsonb check (jsonb_typeof(request_metadata) = 'object'),
