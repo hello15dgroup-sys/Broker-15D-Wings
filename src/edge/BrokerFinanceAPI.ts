@@ -318,9 +318,53 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
   const admin = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
   const eventName = safeText(body?.event, 80).toLowerCase();
   const data = body?.data || {};
+
+  if (eventName === "wallet.address.generated") {
+    const addressUserId = safeText(data?.user?.id, 120);
+    const addressReference = safeText(data?.id, 120);
+    const addressCurrency = safeText(data?.currency, 12).toUpperCase();
+    const generatedAddress = safeText(data?.address, 256);
+    const generatedNetwork = safeText(data?.network, 32).toLowerCase();
+    if (!addressUserId || !addressReference || !addressCurrency || !generatedAddress || !generatedNetwork) {
+      return json(400, { success: false, error: "INCOMPLETE_WALLET_ADDRESS_EVENT" });
+    }
+    const { data: instruction, error: addressLookupError } = await admin.from("broker_mission_payment_instructions")
+      .select("id,broker_id,mission_id,financial_account_id,provider_id,asset_id,network_id,expected_currency_code,instruction_status")
+      .eq("provider_customer_reference", addressUserId).eq("provider_address_reference", addressReference)
+      .eq("expected_currency_code", addressCurrency).maybeSingle();
+    if (addressLookupError) throw addressLookupError;
+    if (!instruction) {
+      const { data: pendingBroker, error: pendingBrokerError } = await admin.from("broker_financial_account_provisioning_requests")
+        .select("id").eq("provider_request_reference", addressUserId).eq("account_kind", "STABLECOIN_COLLECTION").limit(1).maybeSingle();
+      if (pendingBrokerError) throw pendingBrokerError;
+      return pendingBroker
+        ? json(503, { success: false, error: "MISSION_ADDRESS_RECORD_NOT_READY" })
+        : json(200, { success: true, ignored: true, reason: "UNMAPPED_QUIDAX_ADDRESS" });
+    }
+    const { data: network } = await admin.from("financial_networks").select("network_code").eq("id", instruction.network_id).maybeSingle();
+    if (!network || String(network.network_code).toLowerCase() !== generatedNetwork) {
+      return json(409, { success: false, error: "QUIDAX_ADDRESS_NETWORK_MISMATCH" });
+    }
+    await admin.from("broker_mission_payment_instructions").update({
+      payment_address: generatedAddress, instruction_status: "ACTIVE", updated_at: new Date().toISOString(),
+    }).eq("id", instruction.id);
+    await admin.from("broker_financial_accounts").update({
+      wallet_address: generatedAddress, account_status: "ACTIVE", updated_at: new Date().toISOString(),
+    }).eq("id", instruction.financial_account_id);
+    const { error: addressEventError } = await admin.from("broker_financial_events").insert({
+      broker_id: instruction.broker_id, mission_id: instruction.mission_id, provider_id: instruction.provider_id,
+      provider_account_id: instruction.financial_account_id, asset_id: instruction.asset_id, network_id: instruction.network_id,
+      event_type: "COLLECTION_CREATED", event_status: "CONFIRMED", amount: 0, currency_code: addressCurrency,
+      provider_event_reference: addressReference, idempotency_key: `quidax:address-generated:${addressReference}`,
+      verified_at: new Date().toISOString(), event_metadata: { event: eventName, network: generatedNetwork },
+    });
+    if (addressEventError && addressEventError.code !== "23505") throw addressEventError;
+    return json(200, { success: true, address_ready: true });
+  }
+
   if (!eventName.startsWith("deposit.")) return json(200, { success: true, ignored: true });
 
-  const quidaxUserId = safeText(data?.wallet?.user?.id, 120);
+  const quidaxUserId = safeText(data?.user?.id || data?.payment_address?.user?.id || data?.wallet?.user?.id, 120);
   const depositId = safeText(data?.id, 120);
   const currency = safeText(data?.currency, 12).toUpperCase();
   if (!quidaxUserId || !depositId || !currency) return json(400, { success: false, error: "INCOMPLETE_DEPOSIT_EVENT" });
@@ -341,7 +385,10 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
   let verifiedAmount: unknown = data.amount || 0;
   let verifiedStatus = String(data.status || "").toLowerCase();
   const providerSaysFinal = eventName === "deposit.successful" ||
-    (eventName === "deposit.transaction.confirmation" && ["confirmed", "accepted", "done", "successful"].includes(verifiedStatus));
+    (eventName === "deposit.transaction.confirmation" && (
+      ["confirmed", "accepted", "done", "successful"].includes(verifiedStatus) ||
+      ["confirmed", "accepted"].includes(String(data?.payment_transaction?.status || "").toLowerCase())
+    ));
   if (providerSaysFinal) {
     if (!env.QUIDAX_API_SECRET) return json(503, { success: false, error: "QUIDAX_API_SECRET_REQUIRED_FOR_DEPOSIT_VERIFICATION" });
     const verifyResponse = await fetch(`https://openapi.quidax.io/exchange-open-api/api/v1/users/${encodeURIComponent(quidaxUserId)}/deposits/${encodeURIComponent(depositId)}`, {
