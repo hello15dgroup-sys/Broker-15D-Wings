@@ -106,6 +106,7 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
   const [savingPricing, setSavingPricing] = useState(false);
   const [pricingError, setPricingError] = useState("");
   const [pricingSnapshotId, setPricingSnapshotId] = useState<string | null>(null);
+  const [savedPricing, setSavedPricing] = useState<{ base_cost: number; markup_amount: number; platform_fee: number; client_total: number } | null>(null);
   const [stablecoinRoutes, setStablecoinRoutes] = useState<Array<{ currency: string; asset_name: string; network: string; provider: string }>>([]);
   const [selectedStablecoinRoute, setSelectedStablecoinRoute] = useState("");
   const [creatingPaymentInstruction, setCreatingPaymentInstruction] = useState(false);
@@ -117,8 +118,8 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
   const [bankPaymentInstruction, setBankPaymentInstruction] = useState<any>(null);
   const [bankInstructionError, setBankInstructionError] = useState("");
 
-  const brokerProfitUsd = Math.round((baselineWholesaleCostUsd * markupPercent) / 100);
-  const totalClientPriceUsd = baselineWholesaleCostUsd + brokerProfitUsd;
+  const brokerProfitUsd = savedPricing?.markup_amount ?? Math.round((baselineWholesaleCostUsd * markupPercent) / 100);
+  const totalClientPriceUsd = savedPricing?.client_total ?? baselineWholesaleCostUsd + brokerProfitUsd;
 
   const fontSpec = GOOGLE_FONTS.find(f => f.name === selectedFont) || GOOGLE_FONTS[0];
 
@@ -179,6 +180,7 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
 
       const saved = payload.data;
       setPricingSnapshotId(saved.id);
+      setSavedPricing({ base_cost: Number(saved.base_cost), markup_amount: Number(saved.markup_amount), platform_fee: Number(saved.platform_fee), client_total: Number(saved.client_total) });
       const routesResponse = await fetch("/api/broker/finance/eligible-stablecoin-routes", {
         headers: { Authorization: `Bearer ${token}` }, cache: "no-store",
       });
@@ -428,7 +430,7 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
               max="50"
               step="1"
               value={markupPercent}
-              onChange={(e) => setMarkupPercent(Number(e.target.value))}
+              onChange={(e) => { setMarkupPercent(Number(e.target.value)); setPricingSnapshotId(null); setSavedPricing(null); setBankPaymentInstruction(null); setPaymentInstruction(null); }}
               className="w-full accent-fbblue cursor-pointer h-2 bg-purple-100 rounded-lg appearance-none"
             />
 
@@ -457,6 +459,7 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
               </span>
             </div>
 
+            {savedPricing && savedPricing.platform_fee > 0 && <div className="flex justify-between items-center text-xs text-slate-600"><span>15D platform fee:</span><span className="font-mono">${savedPricing.platform_fee.toLocaleString()}</span></div>}
             <div className="flex justify-between items-center pt-3 border-t border-purple-200">
               <span className="font-lexend text-xs font-bold text-gray-900 tracking-wider">
                 END-CLIENT QUOTE TOTAL:
