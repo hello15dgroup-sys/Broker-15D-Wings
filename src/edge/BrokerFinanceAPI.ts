@@ -312,7 +312,7 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
   const paymentAddressId = safeText(data?.payment_address?.id, 120);
   if (!paymentAddressId) return json(200, { success: true, ignored: true, reason: "DEPOSIT_ADDRESS_REFERENCE_MISSING" });
   const { data: instruction, error: instructionError } = await admin.from("broker_mission_payment_instructions")
-    .select("id,broker_id,mission_id,financial_account_id,asset_id,network_id,provider_id,expected_amount,expected_currency_code,instruction_status")
+    .select("id,broker_id,mission_id,pricing_snapshot_id,financial_account_id,asset_id,network_id,provider_id,expected_amount,expected_currency_code,instruction_status")
     .eq("provider_customer_reference", quidaxUserId).eq("provider_address_reference", paymentAddressId)
     .eq("expected_currency_code", currency).maybeSingle();
   if (instructionError) throw instructionError;
@@ -344,6 +344,26 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
     await admin.from("broker_mission_payment_instructions").update({
       instruction_status: finalInstructionStatus, updated_at: new Date().toISOString(),
     }).eq("id", instruction.id).neq("instruction_status", "PAID");
+  }
+
+  if (confirmed && exactAmount) {
+    const { data: quote } = await admin.from("broker_pricing_snapshots")
+      .select("id,markup_amount,platform_fee,base_cost,client_total,currency_code")
+      .eq("id", instruction.pricing_snapshot_id).maybeSingle();
+    if (quote && Number(quote.markup_amount) > 0) {
+      const markupIdem = `broker-markup-earned:${instruction.id}`;
+      const { error: markupError } = await admin.from("broker_financial_events").insert({
+        broker_id: instruction.broker_id, mission_id: instruction.mission_id,
+        provider_id: provider.id, provider_account_id: instruction.financial_account_id,
+        asset_id: instruction.asset_id, network_id: instruction.network_id,
+        event_type: "BROKER_MARKUP_EARNED", event_status: "CONFIRMED",
+        amount: Number(quote.markup_amount), currency_code: quote.currency_code,
+        provider_transaction_reference: depositId, idempotency_key: markupIdem,
+        verified_at: new Date().toISOString(),
+        event_metadata: { pricing_snapshot_id: quote.id, collection_instruction_id: instruction.id, provider_deposit_id: depositId, client_total: quote.client_total, markup_is_not_withdrawable_until_ledger_settlement: true },
+      });
+      if (markupError && markupError.code !== "23505") throw markupError;
+    }
   }
 
   const idem = `quidax:deposit:${quidaxUserId}:${depositId}`;
