@@ -134,6 +134,7 @@ create table if not exists public.broker_collection_destinations (
   provider_id uuid references public.financial_providers(id) on delete restrict,
   provider_beneficiary_reference text,
   details_ciphertext bytea,
+  encryption_key_version text not null default 'v1',
   display_name text,
   masked_identifier text,
   verification_status text not null default 'PENDING'
@@ -204,6 +205,7 @@ create table if not exists public.broker_mission_bank_payment_instructions (
   instruction_status text not null default 'ACTIVE'
     check (instruction_status in ('ACTIVE','PAYMENT_DECLARED','PAYMENT_PENDING_VERIFICATION','PAID','EXPIRED','CANCELLED','REVIEW_REQUIRED')),
   destination_snapshot_ciphertext bytea not null,
+  encryption_key_version text not null default 'v1',
   destination_display_snapshot jsonb not null default '{}'::jsonb check (jsonb_typeof(destination_display_snapshot) = 'object'),
   verification_reference text,
   verified_by_auth_user_id uuid references auth.users(id) on delete set null,
@@ -291,6 +293,7 @@ create table if not exists public.broker_payout_destinations (
   provider_id uuid references public.financial_providers(id) on delete restrict,
   provider_beneficiary_reference text,
   details_ciphertext bytea not null,
+  encryption_key_version text not null default 'v1',
   display_name text,
   bank_name text,
   masked_identifier text not null,
