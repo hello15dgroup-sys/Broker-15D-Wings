@@ -205,9 +205,11 @@ create table if not exists public.broker_mission_payment_claims (
   idempotency_key text not null unique,
   expires_at timestamptz not null,
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now(),
-  unique (broker_id, mission_id)
+  updated_at timestamptz not null default now()
 );
+create unique index if not exists broker_mission_payment_claims_one_live_rail_uq
+  on public.broker_mission_payment_claims (broker_id, mission_id)
+  where claim_status in ('CLAIMED','PROVISIONING','ACTIVE','PAYMENT_PENDING','PAID','REVIEW_REQUIRED');
 create index if not exists broker_mission_payment_claims_status_idx
   on public.broker_mission_payment_claims (broker_id, claim_status, expires_at);
 
@@ -577,18 +579,8 @@ begin
     (broker_id,mission_id,pricing_snapshot_id,rail_type,claim_status,idempotency_key,expires_at)
   values
     (p_broker_id,p_mission_id,p_pricing_snapshot_id,p_rail_type,'CLAIMED',
-     'broker-payment-claim:'||p_broker_id::text||':'||p_mission_id||':'||p_pricing_snapshot_id::text,
-     p_expires_at)
-  on conflict (broker_id,mission_id) do update
-    set pricing_snapshot_id=excluded.pricing_snapshot_id,
-        rail_type=excluded.rail_type,
-        claim_status='CLAIMED',
-        idempotency_key=excluded.idempotency_key,
-        expires_at=excluded.expires_at,
-        updated_at=now()
-    where public.broker_mission_payment_claims.claim_status in ('EXPIRED','CANCELLED','FAILED')
-       or (public.broker_mission_payment_claims.claim_status in ('CLAIMED','PROVISIONING','ACTIVE')
-           and public.broker_mission_payment_claims.expires_at <= now())
+     'broker-payment-claim:'||gen_random_uuid()::text,p_expires_at)
+  on conflict do nothing
   returning id into v_claim_id;
 
   if v_claim_id is null then
