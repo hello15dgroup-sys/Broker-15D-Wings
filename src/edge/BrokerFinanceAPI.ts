@@ -444,7 +444,7 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
       const { error: failedEventError } = await admin.from("broker_financial_events").insert({
         broker_id: instruction.broker_id, mission_id: instruction.mission_id, provider_id: failureProvider.id,
         provider_account_id: instruction.financial_account_id, asset_id: instruction.asset_id, network_id: instruction.network_id,
-        event_type: "COLLECTION_REVERSED", event_status: "FAILED", amount: Number(data.amount || 0), currency_code: currency,
+        event_type: "COLLECTION_FAILED", event_status: "FAILED", amount: Number(data.amount || 0), currency_code: currency,
         provider_event_reference: `${depositId}:${eventName}`,
         idempotency_key: `quidax:deposit-failed:${quidaxUserId}:${depositId}:${eventName}`,
         event_metadata: { event: eventName, provider_status: data.status || null, reason: data.reason || null },
