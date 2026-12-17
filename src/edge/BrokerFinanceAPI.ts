@@ -759,8 +759,11 @@ async function handlePricingSnapshot(request: Request, env: FinanceEnv, origin: 
   }
   await expireStaleMissionInstructions(ctx.admin, ctx.brokerId, missionId);
   const grossQuote = Number(mission.gross_operator_quote || 0);
-  const fallbackDeposit = Number(mission.upfront_deposit ?? mission.commitment_activation_fee ?? 0);
-  const baseCost = grossQuote > 0 ? grossQuote : Number(mission.outstanding_balance || 0) + fallbackDeposit;
+  const fallbackDeposit = Number(mission.upfront_deposit || mission.commitment_activation_fee || 0);
+  const fallbackBalance = mission.outstanding_balance !== null && mission.outstanding_balance !== undefined
+    ? Number(mission.outstanding_balance)
+    : Math.max(0, grossQuote - fallbackDeposit);
+  const baseCost = grossQuote > 0 ? grossQuote : fallbackBalance + fallbackDeposit;
   const platformFee = Number(mission.platform_fee ?? 0);
   if (!Number.isFinite(baseCost) || baseCost <= 0 || !Number.isFinite(platformFee) || platformFee < 0) {
     return json(422, { success: false, error: "MISSION_WHOLESALE_COST_NOT_VERIFIED" }, origin);
