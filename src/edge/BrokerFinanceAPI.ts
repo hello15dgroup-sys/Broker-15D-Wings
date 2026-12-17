@@ -776,6 +776,12 @@ async function handleMissionPricingState(request: Request, env: FinanceEnv, orig
     const { destination_snapshot_ciphertext: _secret, ...safeInstruction } = bankInstruction;
     bankData = { ...safeInstruction, bank_details: details };
   }
+  const { error: accessAuditError } = await ctx.admin.from("broker_access_audit").insert({
+    broker_id: ctx.brokerId, actor_auth_user_id: ctx.user.id, subject_auth_user_id: ctx.user.id,
+    team_member_id: ctx.teamMemberId, event_type: "BROKER_MISSION_PAYMENT_DETAILS_VIEWED",
+    event_details: { mission_id: missionId, pricing_snapshot_id: snapshot.id, bank_instruction_id: bankData?.id || null, stablecoin_instruction_id: cryptoData?.id || null },
+  });
+  if (accessAuditError) throw accessAuditError;
   return json(200, { success: true, data: {
     pricing_snapshot: snapshot, bank_payment_instruction: bankData,
     stablecoin_payment_instruction: cryptoData,
