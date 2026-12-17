@@ -361,6 +361,44 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
   return json(200, { success: true, duplicate: insertError?.code === "23505", confirmed, exact_amount_match: exactAmount, instruction_status: finalInstructionStatus, posted_to_ledger: false });
 }
 
+async function handleFinancialProfile(request: Request, env: FinanceEnv, origin: string) {
+  const ctx = await resolveBroker(request, env);
+  if ("error" in ctx) return ctx.error;
+  if (!ctx.canManageFinance) return json(403, { success: false, error: "BROKER_FINANCE_ADMIN_REQUIRED" }, origin);
+  const body = await request.json().catch(() => ({})) as Record<string, unknown>;
+  const country = safeText(body.country_code, 2).toUpperCase();
+  const legalName = safeText(body.legal_name, 180);
+  const entityType = safeText(body.legal_entity_type, 16).toUpperCase();
+  if (!/^[A-Z]{2}$/.test(country) || !legalName || !["INDIVIDUAL","ORGANIZATION"].includes(entityType)) {
+    return json(400, { success: false, error: "INVALID_BROKER_FINANCIAL_PROFILE" }, origin);
+  }
+  const expectedType = String(ctx.broker.account_type || "INDIVIDUAL").toUpperCase() === "ORGANIZATION" ? "ORGANIZATION" : "INDIVIDUAL";
+  if (entityType !== expectedType) return json(409, { success: false, error: "BROKER_ENTITY_TYPE_MISMATCH" }, origin);
+  const { data: existing, error: existingError } = await ctx.admin.from("broker_financial_profiles")
+    .select("broker_id,country_code,kyc_status,aml_status").eq("broker_id", ctx.brokerId).maybeSingle();
+  if (existingError) throw existingError;
+  if (existing && (existing.kyc_status === "VERIFIED" || existing.aml_status === "CLEAR") && existing.country_code !== country) {
+    return json(409, { success: false, error: "VERIFIED_FINANCIAL_COUNTRY_LOCKED", message: "A verified financial country cannot be changed from the broker portal. Submit a controlled compliance change request." }, origin);
+  }
+  const values = {
+    broker_id: ctx.brokerId, legal_entity_type: entityType, legal_name: legalName,
+    country_code: country, kyc_status: "PENDING", aml_status: "PENDING",
+    verified_at: null, verification_provider: null, provider_customer_reference: null,
+    profile_metadata: { submitted_by: ctx.user.id, submission_channel: "BROKER_FINANCE_DESK" },
+    updated_at: new Date().toISOString(),
+  };
+  const { data: profile, error: saveError } = await ctx.admin.from("broker_financial_profiles")
+    .upsert(values, { onConflict: "broker_id" })
+    .select("broker_id,legal_entity_type,legal_name,country_code,kyc_status,aml_status,updated_at").single();
+  if (saveError) throw saveError;
+  await ctx.admin.from("broker_access_audit").insert({
+    broker_id: ctx.brokerId, actor_auth_user_id: ctx.user.id, subject_auth_user_id: ctx.user.id,
+    team_member_id: ctx.teamMemberId, event_type: "BROKER_FINANCIAL_PROFILE_SUBMITTED",
+    event_details: { country_code: country, legal_entity_type: entityType },
+  });
+  return json(202, { success: true, data: profile, message: "Profile submitted. Finance routes remain disabled until identity and country review is completed." }, origin);
+}
+
 async function encryptFinancialDetails(secret: string, value: Record<string, string>): Promise<string> {
   const rawKey = Uint8Array.from(atob(secret), (char) => char.charCodeAt(0));
   if (rawKey.length !== 32) throw new Error("BROKER_FINANCE_ENCRYPTION_KEY_MUST_BE_32_BYTES_BASE64");
@@ -589,6 +627,9 @@ export async function handleBrokerFinanceAPI(request: Request, env: FinanceEnv, 
     if (pathname === "/api/broker/finance/mission-bank-instruction" && request.method === "POST") {
       return await handleMissionBankInstruction(request, env, origin);
     }
+    if (pathname === "/api/broker/finance/profile" && request.method === "POST") {
+      return await handleFinancialProfile(request, env, origin);
+    }
     if (pathname === "/api/broker/finance/bank-destination" && request.method === "POST") {
       return await handleBankDestination(request, env, origin);
     }
@@ -601,7 +642,8 @@ export async function handleBrokerFinanceAPI(request: Request, env: FinanceEnv, 
     if (pathname === "/api/broker/finance/summary" && request.method === "GET") {
       const ctx = await resolveBroker(request, env);
       if ("error" in ctx) return ctx.error;
-      const [accounts, collectionDestinations, payoutDestinations, commissions, withdrawals, events, missionPayments, bankInstructions] = await Promise.all([
+      const [profile, accounts, collectionDestinations, payoutDestinations, commissions, withdrawals, events, missionPayments, bankInstructions] = await Promise.all([
+        ctx.admin.from("broker_financial_profiles").select("legal_entity_type,legal_name,country_code,kyc_status,aml_status,verified_at").eq("broker_id", ctx.brokerId).maybeSingle(),
         ctx.admin.from("broker_financial_accounts").select("id,account_kind,currency_code,account_status,account_name,account_number_masked,bank_name,wallet_address,destination_tag,created_at").eq("broker_id", ctx.brokerId).order("created_at", { ascending: false }),
         ctx.admin.from("broker_collection_destinations").select("id,destination_type,country_code,currency_code,display_name,masked_identifier,bank_name,verification_status,is_default,created_at").eq("broker_id", ctx.brokerId).order("created_at", { ascending: false }),
         ctx.admin.from("broker_payout_destinations").select("id,destination_type,country_code,currency_code,display_name,masked_identifier,bank_name,verification_status,is_default,created_at").eq("broker_id", ctx.brokerId).order("created_at", { ascending: false }),
@@ -611,7 +653,7 @@ export async function handleBrokerFinanceAPI(request: Request, env: FinanceEnv, 
         ctx.admin.from("broker_mission_payment_instructions").select("id,mission_id,asset_id,network_id,expected_amount,expected_currency_code,instruction_status,expires_at,created_at").eq("broker_id", ctx.brokerId).order("created_at", { ascending: false }).limit(100),
         ctx.admin.from("broker_mission_bank_payment_instructions").select("id,mission_id,payment_reference,expected_amount,currency_code,instruction_status,expires_at,created_at,destination_display_snapshot").eq("broker_id", ctx.brokerId).order("created_at", { ascending: false }).limit(100),
       ]);
-      for (const result of [accounts, collectionDestinations, payoutDestinations, commissions, withdrawals, events, missionPayments, bankInstructions]) {
+      for (const result of [profile, accounts, collectionDestinations, payoutDestinations, commissions, withdrawals, events, missionPayments, bankInstructions]) {
         if (result.error) throw result.error;
       }
       await ctx.admin.from("broker_access_audit").insert({
@@ -619,7 +661,7 @@ export async function handleBrokerFinanceAPI(request: Request, env: FinanceEnv, 
         team_member_id: ctx.teamMemberId, event_type: "BROKER_FINANCIAL_DESK_VIEWED",
         event_details: { account_count: accounts.data?.length || 0, collection_destination_count: collectionDestinations.data?.length || 0, payout_destination_count: payoutDestinations.data?.length || 0 },
       });
-      return json(200, { success: true, data: { accounts: accounts.data || [], collection_destinations: collectionDestinations.data || [], payout_destinations: payoutDestinations.data || [], commissions: commissions.data || [], withdrawals: withdrawals.data || [], events: events.data || [], mission_payment_instructions: missionPayments.data || [], bank_payment_instructions: bankInstructions.data || [] } }, origin);
+      return json(200, { success: true, data: { profile: profile.data || null, accounts: accounts.data || [], collection_destinations: collectionDestinations.data || [], payout_destinations: payoutDestinations.data || [], commissions: commissions.data || [], withdrawals: withdrawals.data || [], events: events.data || [], mission_payment_instructions: missionPayments.data || [], bank_payment_instructions: bankInstructions.data || [] } }, origin);
     }
     return json(404, { success: false, error: "BROKER_FINANCE_ROUTE_NOT_FOUND" }, origin);
   } catch {
