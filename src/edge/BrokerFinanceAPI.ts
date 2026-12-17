@@ -890,11 +890,15 @@ export async function handleBrokerFinanceAPI(request: Request, env: FinanceEnv, 
             .eq("id", rule.provider_id).maybeSingle(),
           ctx.admin.from("financial_asset_networks").select("regulatory_status,deposit_enabled")
             .eq("asset_id", rule.asset_id).eq("network_id", rule.network_id).maybeSingle(),
-          ctx.admin.from("financial_provider_capabilities").select("capability_code,capability_status")
+          ctx.admin.from("financial_provider_capabilities").select("capability_code,capability_status,asset_id,network_id,jurisdiction_code")
             .eq("provider_id", rule.provider_id).in("capability_code", ["CREATE_CUSTOMER","PROVISION_DEPOSIT_ADDRESS","PROCESS_STABLECOIN_DEPOSIT"])
             .eq("capability_status", "ENABLED").in("jurisdiction_code", ["GLOBAL", String(profile.country_code).toUpperCase()]),
         ]);
-        const enabledCaps = new Set((caps || []).map((x: any) => x.capability_code));
+        const enabledCaps = new Set((caps || []).filter((x: any) =>
+          (x.asset_id === null || x.asset_id === rule.asset_id) &&
+          (x.network_id === null || x.network_id === rule.network_id) &&
+          (x.jurisdiction_code === "GLOBAL" || x.jurisdiction_code === String(profile.country_code).toUpperCase())
+        ).map((x: any) => x.capability_code));
         if (!asset || asset.asset_class !== "STABLECOIN" || asset.asset_status !== "ACTIVE" ||
             asset.regulatory_status !== "APPROVED" || !asset.enabled_for_deposits ||
             !network || network.network_status !== "ACTIVE" ||
