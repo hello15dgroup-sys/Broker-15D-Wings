@@ -755,16 +755,21 @@ async function handleMissionPricingState(request: Request, env: FinanceEnv, orig
       .eq("broker_id", ctx.brokerId).eq("mission_id", missionId).eq("pricing_snapshot_id", snapshot.id)
       .order("created_at", { ascending: false }).limit(1).maybeSingle(),
     ctx.admin.from("broker_mission_payment_instructions")
-      .select("id,payment_address,destination_tag,expected_amount,expected_currency_code,instruction_status,expires_at,created_at")
+      .select("id,asset_id,network_id,payment_address,destination_tag,expected_amount,expected_currency_code,instruction_status,expires_at,created_at")
       .eq("broker_id", ctx.brokerId).eq("mission_id", missionId).eq("pricing_snapshot_id", snapshot.id)
       .order("created_at", { ascending: false }).limit(1).maybeSingle(),
     ctx.admin.from("broker_collection_destinations")
       .select("id,bank_name,display_name,masked_identifier,currency_code,verification_status")
-      .eq("broker_id", ctx.brokerId).eq("verification_status", "VERIFIED").eq("currency_code", "USD"),
+      .eq("broker_id", ctx.brokerId).eq("destination_type", "BANK_ACCOUNT").eq("verification_status", "VERIFIED").eq("currency_code", "USD"),
   ]);
   if (bankError) throw bankError;
   if (cryptoError) throw cryptoError;
   if (destinationsError) throw destinationsError;
+  let cryptoData: any = cryptoInstruction || null;
+  if (cryptoData) {
+    const { data: network } = await ctx.admin.from("financial_networks").select("network_code").eq("id", cryptoData.network_id).maybeSingle();
+    cryptoData = { ...cryptoData, network_code: network?.network_code || null };
+  }
   let bankData: any = null;
   if (bankInstruction) {
     const details = await decryptFinancialDetails(env.BROKER_FINANCE_ENCRYPTION_KEY, String(bankInstruction.destination_snapshot_ciphertext));
@@ -773,7 +778,7 @@ async function handleMissionPricingState(request: Request, env: FinanceEnv, orig
   }
   return json(200, { success: true, data: {
     pricing_snapshot: snapshot, bank_payment_instruction: bankData,
-    stablecoin_payment_instruction: cryptoInstruction || null,
+    stablecoin_payment_instruction: cryptoData,
     verified_usd_collection_destinations: destinations || [],
   } }, origin);
 }
