@@ -1524,7 +1524,7 @@ export default function BrokerPortal() {
 
   const handleCompleteBrokerProtocol = () => {
     try {
-      localStorage.setItem("15d_broker_protocol_intro_v1_seen", "true");
+      localStorage.setItem(`15d_broker_protocol_intro_v1_seen:${brokerDbRecord?.id || "broker"}`, "true");
     } catch {}
     setShowBrokerProtocol(false);
   };
@@ -1861,12 +1861,12 @@ export default function BrokerPortal() {
   useEffect(() => {
     if (!sessionVerified) return;
     try {
-      const hasCompletedProtocolIntro = localStorage.getItem("15d_broker_protocol_intro_v1_seen");
+      const hasCompletedProtocolIntro = localStorage.getItem(`15d_broker_protocol_intro_v1_seen:${brokerDbRecord?.id || "broker"}`);
       if (!hasCompletedProtocolIntro) setShowBrokerProtocol(true);
     } catch {
       setShowBrokerProtocol(true);
     }
-  }, [sessionVerified]);
+  }, [sessionVerified, brokerDbRecord?.id]);
 
   useEffect(() => {
     if (!missionId || !sessionVerified) return;
