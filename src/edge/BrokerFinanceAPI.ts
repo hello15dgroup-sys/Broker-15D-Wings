@@ -310,39 +310,54 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
 
   const paymentAddressId = safeText(data?.payment_address?.id, 120);
   if (!paymentAddressId) return json(200, { success: true, ignored: true, reason: "DEPOSIT_ADDRESS_REFERENCE_MISSING" });
-  const { data: account, error: accountError } = await admin.from("broker_financial_accounts")
-    .select("id,broker_id,provider_id,asset_id,network_id,currency_code")
-    .eq("provider_customer_reference", quidaxUserId).eq("provider_wallet_reference", paymentAddressId)
-    .eq("currency_code", currency).eq("account_kind", "STABLECOIN_COLLECTION").maybeSingle();
-  if (accountError) throw accountError;
-  if (!account) return json(200, { success: true, ignored: true, reason: "UNMAPPED_QUIdAX_ACCOUNT" });
+  const { data: instruction, error: instructionError } = await admin.from("broker_mission_payment_instructions")
+    .select("id,broker_id,mission_id,financial_account_id,asset_id,network_id,provider_id,expected_amount,expected_currency_code,instruction_status")
+    .eq("provider_customer_reference", quidaxUserId).eq("provider_address_reference", paymentAddressId)
+    .eq("expected_currency_code", currency).maybeSingle();
+  if (instructionError) throw instructionError;
+  if (!instruction) return json(200, { success: true, ignored: true, reason: "UNMAPPED_MISSION_PAYMENT_ADDRESS" });
 
   const { data: provider } = await admin.from("financial_providers").select("id").eq("provider_code", "QUIDAX").maybeSingle();
   if (!provider) return json(503, { success: false, error: "QUIDAX_PROVIDER_RECORD_MISSING" });
 
   let confirmed = false;
-  if (env.QUIDAX_API_SECRET && (eventName === "deposit.successful" || (eventName === "deposit.transaction.confirmation" && ["confirmed", "accepted", "done", "successful"].includes(String(data.status || "").toLowerCase())))) {
+  let verifiedAmount: unknown = data.amount || 0;
+  let verifiedStatus = String(data.status || "").toLowerCase();
+  if (env.QUIDAX_API_SECRET && (eventName === "deposit.successful" || (eventName === "deposit.transaction.confirmation" && ["confirmed", "accepted", "done", "successful"].includes(verifiedStatus)))) {
     const verifyResponse = await fetch(`https://openapi.quidax.io/exchange-open-api/api/v1/users/${encodeURIComponent(quidaxUserId)}/deposits/${encodeURIComponent(depositId)}`, {
       headers: { Authorization: `Bearer ${env.QUIDAX_API_SECRET}`, Accept: "application/json" },
     });
     const verifyPayload: any = await verifyResponse.json().catch(() => ({}));
-    const providerStatus = String(verifyPayload?.data?.state || verifyPayload?.data?.status || "").toLowerCase();
-    confirmed = verifyResponse.ok && ["accepted", "confirmed", "done", "successful", "completed"].includes(providerStatus);
+    verifiedStatus = String(verifyPayload?.data?.state || verifyPayload?.data?.status || "").toLowerCase();
+    verifiedAmount = verifyPayload?.data?.amount ?? verifiedAmount;
+    confirmed = verifyResponse.ok && ["accepted", "confirmed", "done", "successful", "completed"].includes(verifiedStatus);
+  }
+
+  const { data: asset } = await admin.from("financial_assets").select("default_decimals").eq("id", instruction.asset_id).maybeSingle();
+  const decimals = Number(asset?.default_decimals ?? 6);
+  const receivedUnits = decimalUnits(verifiedAmount, decimals);
+  const expectedUnits = decimalUnits(instruction.expected_amount, decimals);
+  const exactAmount = receivedUnits !== null && expectedUnits !== null && receivedUnits === expectedUnits;
+  const finalInstructionStatus = confirmed ? (exactAmount ? "PAID" : "REVIEW_REQUIRED") : "PAYMENT_PENDING";
+  if (instruction.instruction_status !== "PAID") {
+    await admin.from("broker_mission_payment_instructions").update({
+      instruction_status: finalInstructionStatus, updated_at: new Date().toISOString(),
+    }).eq("id", instruction.id).neq("instruction_status", "PAID");
   }
 
   const idem = `quidax:deposit:${quidaxUserId}:${depositId}`;
   const { error: insertError } = await admin.from("broker_financial_events").insert({
-    broker_id: account.broker_id, provider_id: provider.id, provider_account_id: account.id,
-    asset_id: account.asset_id, network_id: account.network_id,
+    broker_id: instruction.broker_id, mission_id: instruction.mission_id, provider_id: provider.id,
+    provider_account_id: instruction.financial_account_id, asset_id: instruction.asset_id, network_id: instruction.network_id,
     event_type: confirmed ? "COLLECTION_CONFIRMED" : "COLLECTION_PENDING",
-    event_status: confirmed ? "CONFIRMED" : "PENDING",
-    amount: Number(data.amount || 0), fee_amount: Number(data.fee || 0), currency_code: currency,
+    event_status: confirmed ? (exactAmount ? "CONFIRMED" : "REVIEW_REQUIRED") : "PENDING",
+    amount: Number(verifiedAmount || 0), fee_amount: Number(data.fee || 0), currency_code: currency,
     provider_transaction_reference: depositId, blockchain_transaction_hash: data.txid || null,
     idempotency_key: idem, occurred_at: data.created_at || null, verified_at: confirmed ? new Date().toISOString() : null,
-    event_metadata: { event: eventName, provider_status: data.status || null, confirmations: data.payment_transaction?.confirmations || null, required_confirmations: data.payment_transaction?.required_confirmations || null },
+    event_metadata: { event: eventName, provider_status: verifiedStatus, expected_amount: instruction.expected_amount, exact_amount_match: exactAmount, confirmations: data.payment_transaction?.confirmations || null, required_confirmations: data.payment_transaction?.required_confirmations || null },
   });
   if (insertError && insertError.code !== "23505") throw insertError;
-  return json(200, { success: true, duplicate: insertError?.code === "23505", confirmed, posted_to_wallet: false });
+  return json(200, { success: true, duplicate: insertError?.code === "23505", confirmed, exact_amount_match: exactAmount, instruction_status: finalInstructionStatus, posted_to_ledger: false });
 }
 
 export async function handleBrokerFinanceAPI(request: Request, env: FinanceEnv, pathname: string): Promise<Response> {
