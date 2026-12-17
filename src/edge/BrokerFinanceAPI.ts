@@ -288,6 +288,17 @@ async function handleStablecoinAddress(request: Request, env: FinanceEnv, origin
     }).select("id,instruction_status,payment_address,destination_tag,expected_amount,expected_currency_code,expires_at").single();
     if (instructionError) throw instructionError;
 
+    if (walletAddress) {
+      const { error: addressEventError } = await ctx.admin.from("broker_financial_events").insert({
+        broker_id: ctx.brokerId, mission_id: missionId, provider_id: provider.id,
+        provider_account_id: account.id, asset_id: asset.id, network_id: network.id,
+        event_type: "COLLECTION_CREATED", event_status: "CONFIRMED", amount: 0, currency_code: currency,
+        provider_event_reference: String(addressReference),
+        idempotency_key: `quidax:address-generated:${addressReference}`,
+        verified_at: new Date().toISOString(), event_metadata: { network: networkCode, source: "provider_response" },
+      });
+      if (addressEventError && addressEventError.code !== "23505") throw addressEventError;
+    }
     await ctx.admin.from("broker_financial_account_provisioning_requests").update({
       request_status: "ACTIVE", provider_request_reference: String(addressReference), completed_at: new Date().toISOString(),
     }).eq("id", requestRow.id);
@@ -357,7 +368,15 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
     }
     const { data: network } = await admin.from("financial_networks").select("network_code").eq("id", instruction.network_id).maybeSingle();
     if (!network || String(network.network_code).toLowerCase() !== generatedNetwork) {
-      return json(409, { success: false, error: "QUIDAX_ADDRESS_NETWORK_MISMATCH" });
+      await admin.from("broker_mission_payment_instructions").update({ instruction_status: "REVIEW_REQUIRED", updated_at: new Date().toISOString() }).eq("id", instruction.id);
+      await admin.from("broker_financial_events").insert({
+        broker_id: instruction.broker_id, mission_id: instruction.mission_id, provider_id: instruction.provider_id,
+        provider_account_id: instruction.financial_account_id, asset_id: instruction.asset_id, network_id: instruction.network_id,
+        event_type: "RECONCILIATION_EXCEPTION", event_status: "REVIEW_REQUIRED", amount: 0, currency_code: addressCurrency,
+        provider_event_reference: addressReference, idempotency_key: `quidax:address-network-exception:${addressReference}`,
+        event_metadata: { expected_network: network?.network_code || null, received_network: generatedNetwork },
+      });
+      return json(200, { success: true, review_required: true });
     }
     await admin.from("broker_mission_payment_instructions").update({
       payment_address: generatedAddress, instruction_status: "ACTIVE", updated_at: new Date().toISOString(),
