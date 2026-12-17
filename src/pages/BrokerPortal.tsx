@@ -3292,6 +3292,7 @@ export default function BrokerPortal() {
                     <Users className="w-3.5 h-3.5" />
                     <span>CRM & Deals</span>
                   </button>
+                  {(!brokerDbRecord?.team_member_id || brokerDbRecord?.team_admin === true) && (
                   <button
                     onClick={() => setActiveTab("wallet")}
                     className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-colors whitespace-nowrap cursor-pointer shrink-0 ${
@@ -3303,6 +3304,7 @@ export default function BrokerPortal() {
                     <Wallet className="w-3.5 h-3.5" />
                     <span>Broker Wallet</span>
                   </button>
+                  )}
                   <button
                     onClick={() => setActiveTab("integrity")}
                     className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-colors whitespace-nowrap cursor-pointer shrink-0 ${
@@ -3710,6 +3712,7 @@ export default function BrokerPortal() {
           hasVerifiedOperator={hasVerifiedOperator}
           showTeamManagement={brokerDbRecord?.account_type === "ORGANIZATION" &&
             (!brokerDbRecord?.team_member_id || brokerDbRecord?.team_admin === true)}
+          showFinanceDesk={!brokerDbRecord?.team_member_id || brokerDbRecord?.team_admin === true}
           onOpenOperatorVerification={() => setShowAOCModal(true)}
           onOpenBookFlight={() => setShowBookFlightIframe(true)}
           onOpenReschedule={() => setShowRescheduleIframe(true)}
