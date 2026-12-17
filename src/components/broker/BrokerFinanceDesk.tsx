@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { RefreshCw, Wallet, Landmark, ShieldCheck, Info, Plus, ArrowDownToLine, Clock3 } from "lucide-react";
 import { supabase } from "../../lib/supabase";
 
@@ -61,7 +61,7 @@ export default function BrokerFinanceDesk({ brokerId }: { brokerId: string }) {
 
   useEffect(() => { void load(); }, [load, brokerId]);
 
-  const submitBankDestination = async (event: React.FormEvent) => {
+  const submitBankDestination = async (event: FormEvent) => {
     event.preventDefault();
     setSaving(true);
     setError("");
