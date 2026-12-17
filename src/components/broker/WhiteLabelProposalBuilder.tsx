@@ -111,6 +111,11 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
   const [creatingPaymentInstruction, setCreatingPaymentInstruction] = useState(false);
   const [paymentInstruction, setPaymentInstruction] = useState<{ payment_address: string; expected_amount: number; expected_currency_code: string; destination_tag?: string | null } | null>(null);
   const [paymentInstructionError, setPaymentInstructionError] = useState("");
+  const [bankCollectionDestinations, setBankCollectionDestinations] = useState<Array<{ id: string; bank_name?: string; display_name?: string; masked_identifier: string; currency_code: string }>>([]);
+  const [selectedBankDestination, setSelectedBankDestination] = useState("");
+  const [creatingBankInstruction, setCreatingBankInstruction] = useState(false);
+  const [bankPaymentInstruction, setBankPaymentInstruction] = useState<any>(null);
+  const [bankInstructionError, setBankInstructionError] = useState("");
 
   const brokerProfitUsd = Math.round((baselineWholesaleCostUsd * markupPercent) / 100);
   const totalClientPriceUsd = baselineWholesaleCostUsd + brokerProfitUsd;
@@ -182,6 +187,13 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
         setStablecoinRoutes(routesPayload.data);
         if (routesPayload.data.length) setSelectedStablecoinRoute(`${routesPayload.data[0].currency}:${routesPayload.data[0].network}`);
       }
+      const financeResponse = await fetch("/api/broker/finance/summary", { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+      const financePayload = await financeResponse.json().catch(() => ({}));
+      if (financeResponse.ok && financePayload.success) {
+        const eligibleBanks = (financePayload.data?.collection_destinations || []).filter((d: any) => d.verification_status === "VERIFIED" && d.currency_code === "USD");
+        setBankCollectionDestinations(eligibleBanks);
+        if (eligibleBanks.length) setSelectedBankDestination(eligibleBanks[0].id);
+      }
       if (onProposalGenerated) {
         onProposalGenerated({
           agencyName,
@@ -226,6 +238,33 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
       setPaymentInstructionError(error instanceof Error ? error.message : "Could not create the payment instruction.");
     } finally {
       setCreatingPaymentInstruction(false);
+    }
+  };
+
+
+  const handleCreateBankInstruction = async () => {
+    if (!pricingSnapshotId || !selectedBankDestination) return;
+    setCreatingBankInstruction(true);
+    setBankInstructionError("");
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (!token) throw new Error("Your broker session has expired. Sign in again.");
+      const response = await fetch("/api/broker/finance/mission-bank-instruction", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ mission_id: missionId, pricing_snapshot_id: pricingSnapshotId, collection_destination_id: selectedBankDestination }),
+        cache: "no-store",
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload.success || !payload.data?.payment_reference) {
+        throw new Error(payload.message || payload.error || "A bank payment instruction could not be created.");
+      }
+      setBankPaymentInstruction(payload.data);
+    } catch (error) {
+      setBankInstructionError(error instanceof Error ? error.message : "Could not create the bank payment instruction.");
+    } finally {
+      setCreatingBankInstruction(false);
     }
   };
 
@@ -432,6 +471,39 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
 
 
           {pricingSnapshotId && (
+            <>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+            <div>
+              <p className="font-lexend text-xs font-semibold text-slate-900">Bank transfer instruction</p>
+              <p className="font-lexend text-[10px] leading-5 text-slate-500 mt-1">Only a verified USD collection account can be attached to this USD quote. NGN conversion will remain unavailable until the live FX quote contract is connected.</p>
+            </div>
+            {bankCollectionDestinations.length ? (
+              <>
+                <select value={selectedBankDestination} onChange={(e) => { setSelectedBankDestination(e.target.value); setBankPaymentInstruction(null); }} className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-lexend text-slate-800">
+                  {bankCollectionDestinations.map((d) => <option key={d.id} value={d.id}>{d.bank_name || "Bank"} · {d.masked_identifier} · {d.currency_code}</option>)}
+                </select>
+                <button type="button" onClick={handleCreateBankInstruction} disabled={creatingBankInstruction || Boolean(bankPaymentInstruction)} className="w-full rounded-lg bg-[#030507] text-white px-4 py-2.5 text-xs font-lexend disabled:opacity-50">
+                  {creatingBankInstruction ? "Creating bank instruction…" : bankPaymentInstruction ? "Bank instruction created" : "Create bank payment reference"}
+                </button>
+              </>
+            ) : (
+              <p className="font-lexend text-[11px] leading-5 text-amber-800">No verified USD collection bank account is available for this broker. Register an account in Broker Wallet and complete verification first.</p>
+            )}
+            {bankInstructionError && <p className="font-lexend text-[11px] text-red-700">{bankInstructionError}</p>}
+            {bankPaymentInstruction && (
+              <div className="rounded-lg bg-white border border-slate-200 p-3">
+                <p className="font-lexend text-[10px] uppercase tracking-wider text-slate-500">Transfer amount</p>
+                <p className="font-lexend text-lg font-semibold text-slate-900 mt-1">{bankPaymentInstruction.expected_amount} {bankPaymentInstruction.currency_code}</p>
+                <p className="font-lexend text-[10px] uppercase tracking-wider text-slate-500 mt-3">Bank</p>
+                <p className="font-lexend text-xs text-slate-900 mt-1">{bankPaymentInstruction.bank_details?.bank_name}</p>
+                <p className="font-lexend text-xs text-slate-900">{bankPaymentInstruction.bank_details?.account_name}</p>
+                <p className="font-mono text-sm text-slate-900 mt-1">{bankPaymentInstruction.bank_details?.account_number}</p>
+                <p className="font-lexend text-[10px] uppercase tracking-wider text-slate-500 mt-3">Mission payment reference</p>
+                <p className="font-mono text-xs text-slate-900 mt-1">{bankPaymentInstruction.payment_reference}</p>
+                <p className="font-lexend text-[10px] leading-5 text-slate-500 mt-2">The reference must accompany the transfer. Payment remains pending until Finance Ops verifies settlement evidence.</p>
+              </div>
+            )}
+          </div>
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
               <div>
                 <p className="font-lexend text-xs font-semibold text-slate-900">Mission payment instruction</p>
@@ -474,6 +546,7 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
                 </div>
               )}
             </div>
+            </>
           )}
           {pricingError && <p className="text-[11px] leading-5 text-red-700 font-lexend">{pricingError}</p>}
           {pricingSnapshotId && <p className="text-[10px] text-emerald-700 font-lexend">Price recorded · {pricingSnapshotId}</p>}
