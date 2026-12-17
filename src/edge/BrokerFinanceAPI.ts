@@ -332,14 +332,18 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
   let confirmed = false;
   let verifiedAmount: unknown = data.amount || 0;
   let verifiedStatus = String(data.status || "").toLowerCase();
-  if (env.QUIDAX_API_SECRET && (eventName === "deposit.successful" || (eventName === "deposit.transaction.confirmation" && ["confirmed", "accepted", "done", "successful"].includes(verifiedStatus)))) {
+  const providerSaysFinal = eventName === "deposit.successful" ||
+    (eventName === "deposit.transaction.confirmation" && ["confirmed", "accepted", "done", "successful"].includes(verifiedStatus));
+  if (providerSaysFinal) {
+    if (!env.QUIDAX_API_SECRET) return json(503, { success: false, error: "QUIDAX_API_SECRET_REQUIRED_FOR_DEPOSIT_VERIFICATION" });
     const verifyResponse = await fetch(`https://openapi.quidax.io/exchange-open-api/api/v1/users/${encodeURIComponent(quidaxUserId)}/deposits/${encodeURIComponent(depositId)}`, {
       headers: { Authorization: `Bearer ${env.QUIDAX_API_SECRET}`, Accept: "application/json" },
     });
+    if (!verifyResponse.ok) return json(503, { success: false, error: "QUIDAX_DEPOSIT_REQUERY_FAILED" });
     const verifyPayload: any = await verifyResponse.json().catch(() => ({}));
     verifiedStatus = String(verifyPayload?.data?.state || verifyPayload?.data?.status || "").toLowerCase();
     verifiedAmount = verifyPayload?.data?.amount ?? verifiedAmount;
-    confirmed = verifyResponse.ok && ["accepted", "confirmed", "done", "successful", "completed"].includes(verifiedStatus);
+    confirmed = ["accepted", "confirmed", "done", "successful", "completed"].includes(verifiedStatus);
   }
 
   const { data: asset } = await admin.from("financial_assets").select("default_decimals").eq("id", instruction.asset_id).maybeSingle();
@@ -374,14 +378,14 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
     }
   }
 
-  const idem = `quidax:deposit:${quidaxUserId}:${depositId}`;
+  const idem = `quidax:deposit:${quidaxUserId}:${depositId}:${eventName}:${verifiedStatus || "unknown"}`;
   const { error: insertError } = await admin.from("broker_financial_events").insert({
     broker_id: instruction.broker_id, mission_id: instruction.mission_id, provider_id: provider.id,
     provider_account_id: instruction.financial_account_id, asset_id: instruction.asset_id, network_id: instruction.network_id,
     event_type: confirmed ? "COLLECTION_CONFIRMED" : "COLLECTION_PENDING",
     event_status: confirmed ? (exactAmount ? "CONFIRMED" : "REVIEW_REQUIRED") : "PENDING",
     amount: Number(verifiedAmount || 0), fee_amount: Number(data.fee || 0), currency_code: currency,
-    provider_transaction_reference: depositId, blockchain_transaction_hash: data.txid || null,
+    provider_transaction_reference: null, provider_event_reference: `${depositId}:${eventName}:${verifiedStatus || "unknown"}`, blockchain_transaction_hash: data.txid || null,
     idempotency_key: idem, occurred_at: data.created_at || null, verified_at: confirmed ? new Date().toISOString() : null,
     event_metadata: { event: eventName, provider_status: verifiedStatus, expected_amount: instruction.expected_amount, exact_amount_match: exactAmount, confirmations: data.payment_transaction?.confirmations || null, required_confirmations: data.payment_transaction?.required_confirmations || null },
   });
