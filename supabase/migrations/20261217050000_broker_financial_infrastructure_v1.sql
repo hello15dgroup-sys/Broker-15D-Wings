@@ -290,8 +290,8 @@ values
 on conflict (provider_code) do nothing;
 
 insert into public.financial_provider_capabilities
-  (provider_id, capability_code, capability_status, limits, capability_metadata)
-select p.id, c.capability_code, 'PENDING_REVIEW', '{}'::jsonb,
+  (provider_id, capability_code, jurisdiction_code, capability_status, limits, capability_metadata)
+select p.id, c.capability_code, 'GLOBAL', 'PENDING_REVIEW', '{}'::jsonb,
        jsonb_build_object('scope', 'BROKER', 'requires_provider_credentials', true, 'requires_country_asset_network_approval', true)
 from public.financial_providers p
 cross join (values
