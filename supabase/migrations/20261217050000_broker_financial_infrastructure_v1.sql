@@ -91,7 +91,7 @@ create table if not exists public.broker_financial_accounts (
   updated_at timestamptz not null default now(),
   check ((account_kind <> 'STABLECOIN_COLLECTION' and account_kind <> 'CUSTODY_WALLET') or network_id is not null),
   check ((account_kind <> 'VIRTUAL_BANK_ACCOUNT') or account_number_masked is not null),
-  check ((account_kind not in ('STABLECOIN_COLLECTION','CUSTODY_WALLET')) or wallet_address is not null)
+  check ((account_kind not in ('STABLECOIN_COLLECTION','CUSTODY_WALLET')) or wallet_address is not null or account_status = 'PROVISIONING')
 );
 create index if not exists broker_financial_accounts_owner_idx
   on public.broker_financial_accounts (broker_id, account_status, account_kind);
@@ -229,7 +229,7 @@ create table if not exists public.broker_mission_payment_instructions (
   country_code char(2) not null,
   provider_customer_reference text not null,
   provider_address_reference text not null,
-  payment_address text not null,
+  payment_address text,
   destination_tag text,
   expected_amount numeric(24,8) not null check (expected_amount > 0),
   expected_currency_code text not null,
