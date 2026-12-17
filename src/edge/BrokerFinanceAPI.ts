@@ -215,7 +215,7 @@ async function handleStablecoinAddress(request: Request, env: FinanceEnv, origin
     throw requestError;
   }
 
-  const email = safeText(ctx.broker.email, 180).toLowerCase();
+  const email = safeText(ctx.broker.email || ctx.user.email, 180).toLowerCase();
   if (!email || !email.includes("@")) {
     await ctx.admin.from("broker_financial_account_provisioning_requests").update({ request_status: "FAILED", failure_code: "BROKER_EMAIL_MISSING" }).eq("id", requestRow.id);
     return json(422, { success: false, error: "BROKER_EMAIL_REQUIRED_FOR_QUIDAX_SUBACCOUNT" }, origin);
@@ -238,8 +238,9 @@ async function handleStablecoinAddress(request: Request, env: FinanceEnv, origin
 
     let customerId = existingCustomerAccount?.provider_customer_reference || priorProvisioning?.provider_request_reference || null;
     if (!customerId) {
-      const firstName = safeText(ctx.broker.legal_first_name || ctx.broker.first_name || ctx.broker.company_name || "Broker", 60);
-      const lastName = safeText(ctx.broker.legal_last_name || ctx.broker.last_name || "Account", 60);
+      const firstName = safeText(ctx.broker.legal_first_name || ctx.broker.first_name, 60);
+      const lastName = safeText(ctx.broker.legal_last_name || ctx.broker.last_name, 60);
+      if (!firstName || !lastName) throw new Error("QUIDAX_LEGAL_CONTACT_NAME_REQUIRED");
       const customerResponse = await fetch("https://openapi.quidax.io/exchange-open-api/api/v1/users", {
         method: "POST", headers: quidaxHeaders, body: JSON.stringify({ email, first_name: firstName, last_name: lastName }),
       });
