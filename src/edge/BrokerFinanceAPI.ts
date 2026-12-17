@@ -204,15 +204,20 @@ async function handleStablecoinAddress(request: Request, env: FinanceEnv, origin
 
   try {
     const quidaxHeaders = { Authorization: `Bearer ${env.QUIDAX_API_SECRET}`, Accept: "application/json", "Content-Type": "application/json" };
-    const { data: existingCustomerAccount, error: customerLookupError } = await ctx.admin.from("broker_financial_accounts")
-      .select("provider_customer_reference")
-      .eq("broker_id", ctx.brokerId).eq("provider_id", provider.id)
-      .eq("account_kind", "STABLECOIN_COLLECTION")
-      .not("provider_customer_reference", "is", null)
-      .limit(1).maybeSingle();
+    const [{ data: existingCustomerAccount, error: customerLookupError }, { data: priorProvisioning, error: priorProvisioningError }] = await Promise.all([
+      ctx.admin.from("broker_financial_accounts").select("provider_customer_reference")
+        .eq("broker_id", ctx.brokerId).eq("provider_id", provider.id)
+        .eq("account_kind", "STABLECOIN_COLLECTION").not("provider_customer_reference", "is", null)
+        .limit(1).maybeSingle(),
+      ctx.admin.from("broker_financial_account_provisioning_requests").select("provider_request_reference")
+        .eq("broker_id", ctx.brokerId).eq("provider_id", provider.id)
+        .eq("account_kind", "STABLECOIN_COLLECTION").not("provider_request_reference", "is", null)
+        .order("created_at", { ascending: false }).limit(1).maybeSingle(),
+    ]);
     if (customerLookupError) throw customerLookupError;
+    if (priorProvisioningError) throw priorProvisioningError;
 
-    let customerId = existingCustomerAccount?.provider_customer_reference || null;
+    let customerId = existingCustomerAccount?.provider_customer_reference || priorProvisioning?.provider_request_reference || null;
     if (!customerId) {
       const firstName = safeText(ctx.broker.legal_first_name || ctx.broker.first_name || ctx.broker.company_name || "Broker", 60);
       const lastName = safeText(ctx.broker.legal_last_name || ctx.broker.last_name || "Account", 60);
@@ -224,6 +229,9 @@ async function handleStablecoinAddress(request: Request, env: FinanceEnv, origin
       if (!customerResponse.ok || customerPayload?.status !== "success" || !customerId) {
         throw new Error(`QUIDAX_CUSTOMER_CREATE_FAILED_${customerResponse.status}`);
       }
+      await ctx.admin.from("broker_financial_account_provisioning_requests").update({
+        request_status: "PROVISIONING", provider_request_reference: String(customerId),
+      }).eq("id", requestRow.id);
     }
 
     const addressUrl = new URL(`https://openapi.quidax.io/exchange-open-api/api/v1/users/${encodeURIComponent(customerId)}/wallets/${encodeURIComponent(currency.toLowerCase())}/addresses`);
