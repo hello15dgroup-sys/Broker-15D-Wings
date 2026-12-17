@@ -125,7 +125,9 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
     setBankPaymentInstruction(null);
     setPaymentInstruction(null);
     setBankCollectionDestinations([]);
+    setSelectedBankDestination("");
     setStablecoinRoutes([]);
+    setSelectedStablecoinRoute("");
     const restoreMissionFinance = async () => {
       try {
         const { data: sessionData } = await supabase.auth.getSession();
