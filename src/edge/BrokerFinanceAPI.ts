@@ -243,7 +243,7 @@ async function handleStablecoinAddress(request: Request, env: FinanceEnv, origin
       provider_account_reference: addressReference, provider_wallet_reference: addressReference,
       currency_code: currency, account_status: "ACTIVE", wallet_address: walletAddress,
       destination_tag: addressPayload.data.destination_tag || null,
-      custody_model: "INDIVIDUAL_SUBACCOUNT", is_default: false,
+      custody_model: "UNKNOWN", is_default: false,
       provider_metadata: { provider: "QUIDAX", network: networkCode, mission_id: missionId },
     }).select("id").single();
     if (accountError) throw accountError;
@@ -377,8 +377,11 @@ async function handleFinancialProfile(request: Request, env: FinanceEnv, origin:
   const { data: existing, error: existingError } = await ctx.admin.from("broker_financial_profiles")
     .select("broker_id,country_code,kyc_status,aml_status").eq("broker_id", ctx.brokerId).maybeSingle();
   if (existingError) throw existingError;
-  if (existing && (existing.kyc_status === "VERIFIED" || existing.aml_status === "CLEAR") && existing.country_code !== country) {
-    return json(409, { success: false, error: "VERIFIED_FINANCIAL_COUNTRY_LOCKED", message: "A verified financial country cannot be changed from the broker portal. Submit a controlled compliance change request." }, origin);
+  if (existing && (existing.kyc_status === "VERIFIED" || existing.aml_status === "CLEAR")) {
+    if (existing.country_code !== country) {
+      return json(409, { success: false, error: "VERIFIED_FINANCIAL_COUNTRY_LOCKED", message: "A verified financial country cannot be changed from the broker portal. Submit a controlled compliance change request." }, origin);
+    }
+    return json(200, { success: true, data: existing, message: "This financial profile is already under verified compliance control. Changes require a controlled review." }, origin);
   }
   const values = {
     broker_id: ctx.brokerId, legal_entity_type: entityType, legal_name: legalName,
