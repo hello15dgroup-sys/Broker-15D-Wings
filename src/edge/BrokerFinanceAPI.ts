@@ -731,6 +731,53 @@ async function handleMissionBankInstruction(request: Request, env: FinanceEnv, o
   return json(201, { success: true, data: { ...instruction, bank_details: details } }, origin);
 }
 
+async function handleMissionPricingState(request: Request, env: FinanceEnv, origin: string) {
+  if (!env.BROKER_FINANCE_ENCRYPTION_KEY) return json(503, { success: false, error: "BROKER_FINANCE_ENCRYPTION_NOT_CONFIGURED" }, origin);
+  const ctx = await resolveBroker(request, env);
+  if ("error" in ctx) return ctx.error;
+  if (!ctx.canManageFinance) return json(403, { success: false, error: "BROKER_FINANCE_ADMIN_REQUIRED" }, origin);
+  const missionId = safeText(new URL(request.url).searchParams.get("mission_id"), 64);
+  if (!missionId) return json(400, { success: false, error: "MISSION_ID_REQUIRED" }, origin);
+  const { data: mission, error: missionError } = await ctx.admin.from("missions")
+    .select("id").eq("id", missionId).eq("broker_id", ctx.brokerId).maybeSingle();
+  if (missionError) throw missionError;
+  if (!mission) return json(404, { success: false, error: "BROKER_MISSION_NOT_FOUND" }, origin);
+  await expireStaleMissionInstructions(ctx.admin, ctx.brokerId, missionId);
+  const { data: snapshot, error: snapshotError } = await ctx.admin.from("broker_pricing_snapshots")
+    .select("id,mission_id,base_cost,markup_mode,markup_percentage,markup_amount,platform_fee,client_total,currency_code,created_at")
+    .eq("broker_id", ctx.brokerId).eq("mission_id", missionId).order("created_at", { ascending: false }).limit(1).maybeSingle();
+  if (snapshotError) throw snapshotError;
+  if (!snapshot) return json(200, { success: true, data: null }, origin);
+
+  const [{ data: bankInstruction, error: bankError }, { data: cryptoInstruction, error: cryptoError }, { data: destinations, error: destinationsError }] = await Promise.all([
+    ctx.admin.from("broker_mission_bank_payment_instructions")
+      .select("id,payment_reference,expected_amount,currency_code,instruction_status,expires_at,destination_display_snapshot,destination_snapshot_ciphertext")
+      .eq("broker_id", ctx.brokerId).eq("mission_id", missionId).eq("pricing_snapshot_id", snapshot.id)
+      .order("created_at", { ascending: false }).limit(1).maybeSingle(),
+    ctx.admin.from("broker_mission_payment_instructions")
+      .select("id,payment_address,destination_tag,expected_amount,expected_currency_code,instruction_status,expires_at,created_at")
+      .eq("broker_id", ctx.brokerId).eq("mission_id", missionId).eq("pricing_snapshot_id", snapshot.id)
+      .order("created_at", { ascending: false }).limit(1).maybeSingle(),
+    ctx.admin.from("broker_collection_destinations")
+      .select("id,bank_name,display_name,masked_identifier,currency_code,verification_status")
+      .eq("broker_id", ctx.brokerId).eq("verification_status", "VERIFIED").eq("currency_code", "USD"),
+  ]);
+  if (bankError) throw bankError;
+  if (cryptoError) throw cryptoError;
+  if (destinationsError) throw destinationsError;
+  let bankData: any = null;
+  if (bankInstruction) {
+    const details = await decryptFinancialDetails(env.BROKER_FINANCE_ENCRYPTION_KEY, String(bankInstruction.destination_snapshot_ciphertext));
+    const { destination_snapshot_ciphertext: _secret, ...safeInstruction } = bankInstruction;
+    bankData = { ...safeInstruction, bank_details: details };
+  }
+  return json(200, { success: true, data: {
+    pricing_snapshot: snapshot, bank_payment_instruction: bankData,
+    stablecoin_payment_instruction: cryptoInstruction || null,
+    verified_usd_collection_destinations: destinations || [],
+  } }, origin);
+}
+
 async function handlePricingSnapshot(request: Request, env: FinanceEnv, origin: string) {
   const ctx = await resolveBroker(request, env);
   if ("error" in ctx) return ctx.error;
@@ -850,6 +897,9 @@ export async function handleBrokerFinanceAPI(request: Request, env: FinanceEnv, 
     }
     if (pathname === "/api/broker/finance/bank-destination" && request.method === "POST") {
       return await handleBankDestination(request, env, origin);
+    }
+    if (pathname === "/api/broker/finance/mission-pricing" && request.method === "GET") {
+      return await handleMissionPricingState(request, env, origin);
     }
     if (pathname === "/api/broker/finance/pricing-snapshot" && request.method === "POST") {
       return await handlePricingSnapshot(request, env, origin);
