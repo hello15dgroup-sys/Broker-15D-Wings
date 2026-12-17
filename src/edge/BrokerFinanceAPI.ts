@@ -182,13 +182,24 @@ async function handleStablecoinAddress(request: Request, env: FinanceEnv, origin
 
   try {
     const quidaxHeaders = { Authorization: `Bearer ${env.QUIDAX_API_SECRET}`, Accept: "application/json", "Content-Type": "application/json" };
-    const customerResponse = await fetch("https://openapi.quidax.io/exchange-open-api/api/v1/users", {
-      method: "POST", headers: quidaxHeaders, body: JSON.stringify({ email, first_name: firstName, last_name: lastName }),
-    });
-    const customerPayload: any = await customerResponse.json().catch(() => ({}));
-    const customerId = customerPayload?.data?.id;
-    if (!customerResponse.ok || customerPayload?.status !== "success" || !customerId) {
-      throw new Error(`QUIDAX_CUSTOMER_CREATE_FAILED_${customerResponse.status}`);
+    const { data: existingCustomerAccount, error: customerLookupError } = await ctx.admin.from("broker_financial_accounts")
+      .select("provider_customer_reference")
+      .eq("broker_id", ctx.brokerId).eq("provider_id", provider.id)
+      .eq("account_kind", "STABLECOIN_COLLECTION")
+      .not("provider_customer_reference", "is", null)
+      .limit(1).maybeSingle();
+    if (customerLookupError) throw customerLookupError;
+
+    let customerId = existingCustomerAccount?.provider_customer_reference || null;
+    if (!customerId) {
+      const customerResponse = await fetch("https://openapi.quidax.io/exchange-open-api/api/v1/users", {
+        method: "POST", headers: quidaxHeaders, body: JSON.stringify({ email, first_name: firstName, last_name: lastName }),
+      });
+      const customerPayload: any = await customerResponse.json().catch(() => ({}));
+      customerId = customerPayload?.data?.id || null;
+      if (!customerResponse.ok || customerPayload?.status !== "success" || !customerId) {
+        throw new Error(`QUIDAX_CUSTOMER_CREATE_FAILED_${customerResponse.status}`);
+      }
     }
 
     const addressUrl = new URL(`https://openapi.quidax.io/exchange-open-api/api/v1/users/${encodeURIComponent(customerId)}/wallets/${encodeURIComponent(currency.toLowerCase())}/addresses`);
@@ -262,10 +273,12 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
   const currency = safeText(data?.currency, 12).toUpperCase();
   if (!quidaxUserId || !depositId || !currency) return json(400, { success: false, error: "INCOMPLETE_DEPOSIT_EVENT" });
 
+  const paymentAddressId = safeText(data?.payment_address?.id, 120);
+  if (!paymentAddressId) return json(200, { success: true, ignored: true, reason: "DEPOSIT_ADDRESS_REFERENCE_MISSING" });
   const { data: account, error: accountError } = await admin.from("broker_financial_accounts")
     .select("id,broker_id,provider_id,asset_id,network_id,currency_code")
-    .eq("provider_customer_reference", quidaxUserId).eq("currency_code", currency)
-    .eq("account_kind", "STABLECOIN_COLLECTION").maybeSingle();
+    .eq("provider_customer_reference", quidaxUserId).eq("provider_wallet_reference", paymentAddressId)
+    .eq("currency_code", currency).eq("account_kind", "STABLECOIN_COLLECTION").maybeSingle();
   if (accountError) throw accountError;
   if (!account) return json(200, { success: true, ignored: true, reason: "UNMAPPED_QUIdAX_ACCOUNT" });
 
@@ -273,9 +286,9 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
   if (!provider) return json(503, { success: false, error: "QUIDAX_PROVIDER_RECORD_MISSING" });
 
   let confirmed = false;
-  if (eventName === "deposit.successful" || (eventName === "deposit.transaction.confirmation" && ["confirmed", "accepted", "done", "successful"].includes(String(data.status || "").toLowerCase()))) {
+  if (env.QUIDAX_API_SECRET && (eventName === "deposit.successful" || (eventName === "deposit.transaction.confirmation" && ["confirmed", "accepted", "done", "successful"].includes(String(data.status || "").toLowerCase())))) {
     const verifyResponse = await fetch(`https://openapi.quidax.io/exchange-open-api/api/v1/users/${encodeURIComponent(quidaxUserId)}/deposits/${encodeURIComponent(depositId)}`, {
-      headers: { Authorization: `Bearer ${env.QUIDAX_API_SECRET || ""}`, Accept: "application/json" },
+      headers: { Authorization: `Bearer ${env.QUIDAX_API_SECRET}`, Accept: "application/json" },
     });
     const verifyPayload: any = await verifyResponse.json().catch(() => ({}));
     const providerStatus = String(verifyPayload?.data?.state || verifyPayload?.data?.status || "").toLowerCase();
