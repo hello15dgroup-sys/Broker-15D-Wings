@@ -442,7 +442,7 @@ async function startServer() {
         ruleset_version: record.ruleset_version || null,
         state_version: record.state_version ?? null,
         last_evaluated_at: record.last_evaluated_at || null,
-        assessment_dirty: record.assessment_dirty === true
+        assessment_dirty: typeof record.assessment_dirty === 'boolean' ? record.assessment_dirty : null
       } : null;
       return respond(200, { success: true, data: { mission_id: missionId, assessment } });
     } catch (error: any) {
