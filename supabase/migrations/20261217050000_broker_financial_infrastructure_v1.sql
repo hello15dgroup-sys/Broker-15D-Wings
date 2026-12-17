@@ -37,7 +37,7 @@ alter table public.financial_journals
     'PARTNER_COMMISSION','PARTNER_EXTERNAL_DEPOSIT','PARTNER_REFUND','PARTNER_ADJUSTMENT',
     'PARTNER_CONVERSION','PARTNER_WITHDRAWAL','PROVIDER_FEE','PROVIDER_SETTLEMENT',
     'REVERSAL','MANUAL_ADJUSTMENT','OPERATOR_MISSION_PAYABLE','OPERATOR_PAYOUT',
-    'BROKER_MISSION_COLLECTION','BROKER_MARKUP_EARNED','BROKER_COMMISSION_EARNED',
+    'BROKER_MISSION_COLLECTION','BROKER_MARKUP_EARNED','BROKER_COMMISSION_EARNED','BROKER_COMMISSION_SETTLEMENT',
     'BROKER_WITHDRAWAL','BROKER_PAYOUT','BROKER_ADJUSTMENT','BROKER_CONVERSION'
   ));
 
@@ -250,7 +250,7 @@ create table if not exists public.broker_financial_events (
   network_id uuid references public.financial_networks(id) on delete restrict,
   event_type text not null check (event_type in (
     'COLLECTION_CREATED','COLLECTION_PENDING','COLLECTION_CONFIRMED','COLLECTION_REJECTED',
-    'COLLECTION_REVERSED','BROKER_MARKUP_EARNED','BROKER_COMMISSION_EARNED',
+    'COLLECTION_REVERSED','BROKER_MARKUP_EARNED','BROKER_COMMISSION_EARNED','BROKER_COMMISSION_SETTLED',
     'WITHDRAWAL_REQUESTED','WITHDRAWAL_RESERVED','WITHDRAWAL_SUBMITTED',
     'WITHDRAWAL_SETTLED','WITHDRAWAL_FAILED','WITHDRAWAL_RELEASED','RECONCILIATION_EXCEPTION'
   )),
@@ -331,6 +331,206 @@ create table if not exists public.broker_withdrawal_requests (
 );
 create index if not exists broker_withdrawal_owner_idx
   on public.broker_withdrawal_requests (broker_id, withdrawal_status, created_at desc);
+
+alter table public.broker_commission_ledger
+  add column if not exists accrual_journal_id uuid references public.financial_journals(id) on delete restrict,
+  add column if not exists settlement_journal_id uuid references public.financial_journals(id) on delete restrict,
+  add column if not exists settlement_reference text,
+  add column if not exists settlement_evidence_verified boolean not null default false;
+
+create or replace function public.post_broker_commission_accrual()
+returns trigger
+language plpgsql
+security definer
+set search_path to 'pg_catalog','public','auth'
+as $broker_commission_accrual$
+declare
+  v_asset_id uuid;
+  v_expense_id uuid;
+  v_pending_id uuid;
+  v_journal_id uuid;
+begin
+  if new.settlement_status <> 'PENDING' or coalesce(new.earned_commission_amount,0) <= 0 then
+    return new;
+  end if;
+  select id into v_asset_id from public.financial_assets
+    where asset_code=new.currency and asset_status='ACTIVE';
+  if v_asset_id is null then raise exception 'BROKER_COMMISSION_ASSET_NOT_ACTIVE'; end if;
+
+  insert into public.financial_ledger_accounts
+    (account_code,account_name,account_class,normal_balance,asset_id,owner_scope)
+  values ('BROKER_COMMISSION_EXPENSE','Broker commission expense','EXPENSE','DEBIT',v_asset_id,'PLATFORM')
+  on conflict (asset_id,account_code) where owner_scope='PLATFORM' do nothing;
+  select id into v_expense_id from public.financial_ledger_accounts
+    where owner_scope='PLATFORM' and asset_id=v_asset_id and account_code='BROKER_COMMISSION_EXPENSE';
+
+  insert into public.financial_ledger_accounts
+    (account_code,account_name,account_class,normal_balance,asset_id,owner_scope,broker_id)
+  values ('BROKER_COMMISSION_PENDING','Broker commission pending settlement','LIABILITY','CREDIT',v_asset_id,'BROKER',new.broker_id)
+  on conflict (broker_id,asset_id,account_code) where owner_scope='BROKER' do nothing;
+  select id into v_pending_id from public.financial_ledger_accounts
+    where owner_scope='BROKER' and broker_id=new.broker_id and asset_id=v_asset_id and account_code='BROKER_COMMISSION_PENDING';
+
+  insert into public.financial_journals
+    (journal_reference,asset_id,source_type,source_reference,correlation_id,idempotency_key,journal_status,description,metadata)
+  values
+    ('BRK-COMM-'||upper(substr(replace(new.id::text,'-',''),1,20)),v_asset_id,'BROKER_COMMISSION_EARNED',
+     new.id::text,new.id,'broker-commission-accrual:'||new.id::text,'DRAFT',
+     'Broker commission accrued pending settlement',
+     jsonb_build_object('broker_id',new.broker_id,'mission_id',new.mission_id,'commission_ledger_id',new.id))
+  on conflict (idempotency_key) do nothing returning id into v_journal_id;
+
+  if v_journal_id is not null then
+    insert into public.financial_ledger_entries(journal_id,asset_id,ledger_account_id,debit_amount,entry_description)
+    values(v_journal_id,v_asset_id,v_expense_id,new.earned_commission_amount,'Broker commission expense accrual');
+    insert into public.financial_ledger_entries(journal_id,asset_id,ledger_account_id,credit_amount,entry_description)
+    values(v_journal_id,v_asset_id,v_pending_id,new.earned_commission_amount,'Broker pending commission liability');
+    update public.financial_journals set journal_status='POSTED',posted_at=now() where id=v_journal_id;
+  else
+    select id into v_journal_id from public.financial_journals
+      where idempotency_key='broker-commission-accrual:'||new.id::text;
+  end if;
+
+  update public.broker_commission_ledger set accrual_journal_id=v_journal_id where id=new.id;
+  return new;
+end;
+$broker_commission_accrual$;
+
+drop trigger if exists broker_commission_accrual_to_shared_ledger on public.broker_commission_ledger;
+create trigger broker_commission_accrual_to_shared_ledger
+after insert on public.broker_commission_ledger
+for each row execute function public.post_broker_commission_accrual();
+
+create or replace function public.guard_broker_commission_settlement()
+returns trigger
+language plpgsql
+set search_path to 'pg_catalog','public'
+as $broker_commission_guard$
+begin
+  if new.settlement_status='SETTLED' and old.settlement_status is distinct from 'SETTLED'
+     and (new.settlement_evidence_verified is distinct from true
+       or nullif(trim(new.settlement_reference),'') is null
+       or new.settlement_journal_id is null) then
+    raise exception 'BROKER_COMMISSION_SETTLEMENT_EVIDENCE_REQUIRED';
+  end if;
+  return new;
+end;
+$broker_commission_guard$;
+
+drop trigger if exists broker_commission_settlement_evidence_guard on public.broker_commission_ledger;
+create trigger broker_commission_settlement_evidence_guard
+before update of settlement_status on public.broker_commission_ledger
+for each row execute function public.guard_broker_commission_settlement();
+
+create or replace function public.broker_settle_commission(
+  p_commission_id uuid,
+  p_verification_reference text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path to 'pg_catalog','public','auth'
+as $broker_commission_settle$
+declare
+  v_commission public.broker_commission_ledger%rowtype;
+  v_asset_id uuid;
+  v_pending_id uuid;
+  v_available_id uuid;
+  v_journal_id uuid;
+begin
+  if coalesce(auth.jwt()->>'role','') <> 'service_role' then
+    raise exception 'SERVICE_ROLE_REQUIRED';
+  end if;
+  if nullif(trim(p_verification_reference),'') is null then
+    raise exception 'SETTLEMENT_VERIFICATION_REFERENCE_REQUIRED';
+  end if;
+
+  select * into v_commission from public.broker_commission_ledger
+    where id=p_commission_id for update;
+  if not found then raise exception 'BROKER_COMMISSION_NOT_FOUND'; end if;
+  if v_commission.settlement_status='SETTLED' and v_commission.settlement_journal_id is not null then
+    return jsonb_build_object('commission_id',v_commission.id,'status','SETTLED','journal_id',v_commission.settlement_journal_id);
+  end if;
+  if v_commission.settlement_status <> 'PENDING' or v_commission.accrual_journal_id is null then
+    raise exception 'BROKER_COMMISSION_NOT_ELIGIBLE_FOR_SETTLEMENT';
+  end if;
+
+  select id into v_asset_id from public.financial_assets
+    where asset_code=v_commission.currency and asset_status='ACTIVE';
+  if v_asset_id is null then raise exception 'BROKER_COMMISSION_ASSET_NOT_ACTIVE'; end if;
+
+  insert into public.financial_ledger_accounts
+    (account_code,account_name,account_class,normal_balance,asset_id,owner_scope,broker_id)
+  values ('BROKER_COMMISSION_PENDING','Broker commission pending settlement','LIABILITY','CREDIT',v_asset_id,'BROKER',v_commission.broker_id)
+  on conflict (broker_id,asset_id,account_code) where owner_scope='BROKER' do nothing;
+  select id into v_pending_id from public.financial_ledger_accounts
+    where owner_scope='BROKER' and broker_id=v_commission.broker_id and asset_id=v_asset_id and account_code='BROKER_COMMISSION_PENDING';
+
+  insert into public.financial_ledger_accounts
+    (account_code,account_name,account_class,normal_balance,asset_id,owner_scope,broker_id)
+  values ('BROKER_AVAILABLE','Broker available earnings','LIABILITY','CREDIT',v_asset_id,'BROKER',v_commission.broker_id)
+  on conflict (broker_id,asset_id,account_code) where owner_scope='BROKER' do nothing;
+  select id into v_available_id from public.financial_ledger_accounts
+    where owner_scope='BROKER' and broker_id=v_commission.broker_id and asset_id=v_asset_id and account_code='BROKER_AVAILABLE';
+
+  insert into public.financial_journals
+    (journal_reference,asset_id,source_type,source_reference,correlation_id,idempotency_key,journal_status,description,metadata)
+  values
+    ('BRK-SET-'||upper(substr(replace(v_commission.id::text,'-',''),1,20)),v_asset_id,'BROKER_COMMISSION_SETTLEMENT',
+     v_commission.id::text,v_commission.id,'broker-commission-settlement:'||v_commission.id::text,'DRAFT',
+     'Broker commission moved from pending to available after verified settlement',
+     jsonb_build_object('broker_id',v_commission.broker_id,'mission_id',v_commission.mission_id,'verification_reference',p_verification_reference))
+  on conflict (idempotency_key) do nothing returning id into v_journal_id;
+
+  if v_journal_id is not null then
+    insert into public.financial_ledger_entries(journal_id,asset_id,ledger_account_id,debit_amount,entry_description)
+    values(v_journal_id,v_asset_id,v_pending_id,v_commission.earned_commission_amount,'Release pending broker commission');
+    insert into public.financial_ledger_entries(journal_id,asset_id,ledger_account_id,credit_amount,entry_description)
+    values(v_journal_id,v_asset_id,v_available_id,v_commission.earned_commission_amount,'Credit available broker earnings');
+    update public.financial_journals set journal_status='POSTED',posted_at=now() where id=v_journal_id;
+  else
+    select id into v_journal_id from public.financial_journals
+      where idempotency_key='broker-commission-settlement:'||v_commission.id::text;
+  end if;
+
+  update public.broker_commission_ledger set
+    settlement_status='SETTLED',settled_at=now(),updated_at=now(),
+    settlement_reference=trim(p_verification_reference),settlement_evidence_verified=true,
+    settlement_journal_id=v_journal_id
+  where id=v_commission.id;
+
+  insert into public.broker_financial_events
+    (broker_id,mission_id,asset_id,event_type,event_status,amount,currency_code,
+     idempotency_key,posted_journal_id,verified_at,event_metadata)
+  values
+    (v_commission.broker_id,v_commission.mission_id,v_asset_id,'BROKER_COMMISSION_SETTLED','POSTED',
+     v_commission.earned_commission_amount,v_commission.currency,
+     'broker-commission-settled:'||v_commission.id::text,v_journal_id,now(),
+     jsonb_build_object('commission_ledger_id',v_commission.id,'verification_reference',p_verification_reference))
+  on conflict (idempotency_key) do nothing;
+
+  return jsonb_build_object('commission_id',v_commission.id,'status','SETTLED','journal_id',v_journal_id);
+end;
+$broker_commission_settle$;
+
+revoke all on function public.broker_settle_commission(uuid,text) from public, anon, authenticated;
+grant execute on function public.broker_settle_commission(uuid,text) to service_role;
+
+create or replace view public.broker_wallet_balances as
+select
+  a.broker_id,
+  a.asset_id,
+  f.asset_code as currency_code,
+  a.account_code,
+  a.account_name,
+  coalesce(sum(e.credit_amount - e.debit_amount),0)::numeric(24,8) as balance
+from public.financial_ledger_accounts a
+join public.financial_assets f on f.id=a.asset_id
+left join public.financial_ledger_entries e on e.ledger_account_id=a.id and e.asset_id=a.asset_id
+left join public.financial_journals j on j.id=e.journal_id and j.journal_status='POSTED'
+where a.owner_scope='BROKER'
+  and a.account_code in ('BROKER_COMMISSION_PENDING','BROKER_AVAILABLE','BROKER_RESERVED')
+group by a.broker_id,a.asset_id,f.asset_code,a.account_code,a.account_name;
 
 -- No client-facing direct table access: all writes and sensitive reads go through
 -- authenticated Worker endpoints and service-role-only database operations.
