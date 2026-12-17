@@ -194,12 +194,30 @@ create index if not exists broker_pricing_snapshots_mission_idx
   on public.broker_pricing_snapshots (broker_id, mission_id, created_at desc);
 
 
+create table if not exists public.broker_mission_payment_claims (
+  id uuid primary key default gen_random_uuid(),
+  broker_id uuid not null references public.brokers(id) on delete restrict,
+  mission_id text not null references public.missions(id) on delete restrict,
+  pricing_snapshot_id uuid not null references public.broker_pricing_snapshots(id) on delete restrict,
+  rail_type text not null check (rail_type in ('BANK_TRANSFER','STABLECOIN')),
+  claim_status text not null default 'CLAIMED'
+    check (claim_status in ('CLAIMED','PROVISIONING','ACTIVE','PAYMENT_PENDING','PAID','EXPIRED','CANCELLED','REVIEW_REQUIRED','FAILED')),
+  idempotency_key text not null unique,
+  expires_at timestamptz not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (broker_id, mission_id)
+);
+create index if not exists broker_mission_payment_claims_status_idx
+  on public.broker_mission_payment_claims (broker_id, claim_status, expires_at);
+
 create table if not exists public.broker_mission_bank_payment_instructions (
   id uuid primary key default gen_random_uuid(),
   broker_id uuid not null references public.brokers(id) on delete restrict,
   mission_id text not null references public.missions(id) on delete restrict,
   pricing_snapshot_id uuid not null references public.broker_pricing_snapshots(id) on delete restrict,
   collection_destination_id uuid not null references public.broker_collection_destinations(id) on delete restrict,
+  payment_claim_id uuid not null references public.broker_mission_payment_claims(id) on delete restrict,
   payment_reference text not null unique,
   idempotency_key text not null unique,
   expected_amount numeric(24,8) not null check (expected_amount > 0),
@@ -226,6 +244,7 @@ create table if not exists public.broker_mission_payment_instructions (
   pricing_snapshot_id uuid not null references public.broker_pricing_snapshots(id) on delete restrict,
   provider_id uuid not null references public.financial_providers(id) on delete restrict,
   financial_account_id uuid references public.broker_financial_accounts(id) on delete restrict,
+  payment_claim_id uuid not null references public.broker_mission_payment_claims(id) on delete restrict,
   provisioning_request_id uuid references public.broker_financial_account_provisioning_requests(id) on delete restrict,
   asset_id uuid not null references public.financial_assets(id) on delete restrict,
   network_id uuid not null references public.financial_networks(id) on delete restrict,
@@ -526,6 +545,62 @@ $broker_commission_settle$;
 revoke all on function public.broker_settle_commission(uuid,text) from public, anon, authenticated;
 grant execute on function public.broker_settle_commission(uuid,text) to service_role;
 
+create or replace function public.broker_claim_mission_payment_rail(
+  p_broker_id uuid,
+  p_mission_id text,
+  p_pricing_snapshot_id uuid,
+  p_rail_type text,
+  p_expires_at timestamptz
+)
+returns uuid
+language plpgsql
+security definer
+set search_path to 'pg_catalog','public','auth'
+as $broker_payment_claim$
+declare
+  v_claim_id uuid;
+begin
+  if coalesce(auth.jwt()->>'role','') <> 'service_role' then
+    raise exception 'SERVICE_ROLE_REQUIRED';
+  end if;
+  if p_rail_type not in ('BANK_TRANSFER','STABLECOIN') or p_expires_at <= now() then
+    raise exception 'INVALID_MISSION_PAYMENT_CLAIM';
+  end if;
+  if not exists (
+    select 1 from public.broker_pricing_snapshots s
+    where s.id=p_pricing_snapshot_id and s.broker_id=p_broker_id and s.mission_id=p_mission_id
+  ) then
+    raise exception 'MISSION_PRICING_SNAPSHOT_NOT_OWNED';
+  end if;
+
+  insert into public.broker_mission_payment_claims
+    (broker_id,mission_id,pricing_snapshot_id,rail_type,claim_status,idempotency_key,expires_at)
+  values
+    (p_broker_id,p_mission_id,p_pricing_snapshot_id,p_rail_type,'CLAIMED',
+     'broker-payment-claim:'||p_broker_id::text||':'||p_mission_id||':'||p_pricing_snapshot_id::text,
+     p_expires_at)
+  on conflict (broker_id,mission_id) do update
+    set pricing_snapshot_id=excluded.pricing_snapshot_id,
+        rail_type=excluded.rail_type,
+        claim_status='CLAIMED',
+        idempotency_key=excluded.idempotency_key,
+        expires_at=excluded.expires_at,
+        updated_at=now()
+    where public.broker_mission_payment_claims.claim_status in ('EXPIRED','CANCELLED','FAILED')
+       or (public.broker_mission_payment_claims.claim_status in ('CLAIMED','PROVISIONING','ACTIVE')
+           and public.broker_mission_payment_claims.expires_at <= now())
+  returning id into v_claim_id;
+
+  if v_claim_id is null then
+    raise exception 'MISSION_PAYMENT_RAIL_ALREADY_CLAIMED';
+  end if;
+  return v_claim_id;
+end;
+$broker_payment_claim$;
+
+revoke all on function public.broker_claim_mission_payment_rail(uuid,text,uuid,text,timestamptz) from public, anon, authenticated;
+grant execute on function public.broker_claim_mission_payment_rail(uuid,text,uuid,text,timestamptz) to service_role;
+
 create or replace function public.broker_confirm_bank_mission_payment(
   p_instruction_id uuid,
   p_verification_reference text,
@@ -630,6 +705,7 @@ alter table public.broker_financial_accounts enable row level security;
 alter table public.broker_financial_account_provisioning_requests enable row level security;
 alter table public.broker_collection_destinations enable row level security;
 alter table public.broker_payout_destinations enable row level security;
+alter table public.broker_mission_payment_claims enable row level security;
 alter table public.broker_mission_bank_payment_instructions enable row level security;
 alter table public.broker_payment_rail_rules enable row level security;
 alter table public.broker_pricing_snapshots enable row level security;
@@ -638,7 +714,7 @@ alter table public.broker_mission_payment_instructions enable row level security
 alter table public.broker_withdrawal_requests enable row level security;
 
 revoke all on public.broker_financial_profiles, public.broker_financial_accounts,
-  public.broker_financial_account_provisioning_requests, public.broker_collection_destinations, public.broker_payout_destinations, public.broker_mission_bank_payment_instructions,
+  public.broker_financial_account_provisioning_requests, public.broker_collection_destinations, public.broker_payout_destinations, public.broker_mission_payment_claims, public.broker_mission_bank_payment_instructions,
   public.broker_payment_rail_rules, public.broker_pricing_snapshots,
   public.broker_financial_events, public.broker_mission_payment_instructions, public.broker_withdrawal_requests
 from anon, authenticated;
