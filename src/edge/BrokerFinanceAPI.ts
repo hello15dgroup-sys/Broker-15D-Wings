@@ -240,6 +240,10 @@ async function handleStablecoinAddress(request: Request, env: FinanceEnv, origin
       }).eq("id", requestRow.id);
     }
 
+    await ctx.admin.from("broker_financial_account_provisioning_requests").update({
+      request_status: "PROVISIONING", provider_request_reference: String(customerId),
+    }).eq("id", requestRow.id);
+
     const addressUrl = new URL(`https://openapi.quidax.io/exchange-open-api/api/v1/users/${encodeURIComponent(customerId)}/wallets/${encodeURIComponent(currency.toLowerCase())}/addresses`);
     addressUrl.searchParams.set("network", networkCode);
     const addressResponse = await fetch(addressUrl.toString(), { method: "POST", headers: quidaxHeaders });
