@@ -21,7 +21,7 @@ type FinanceData = {
   commissions: Array<{ id: string; mission_id: string; earned_commission_amount: number; currency: string; settlement_status: string; created_at?: string }>;
   withdrawals: Array<{ id: string; amount: number; currency_code: string; destination_currency_code: string; withdrawal_status: string; created_at: string }>;
   events: FinanceEvent[];
-  mission_payment_instructions: Array<{ id: string; mission_id: string; payment_address?: string | null; destination_tag?: string | null; expected_amount: number; expected_currency_code: string; instruction_status: string; expires_at: string }>;
+  mission_payment_instructions: Array<{ id: string; mission_id: string; payment_address?: string | null; destination_tag?: string | null; network_code?: string | null; expected_amount: number; expected_currency_code: string; instruction_status: string; expires_at: string }>;
   bank_payment_instructions: Array<{ id: string; mission_id: string; payment_reference: string; expected_amount: number; currency_code: string; instruction_status: string; expires_at: string }>;
 };
 
@@ -236,7 +236,7 @@ export default function BrokerFinanceDesk({ brokerId }: { brokerId: string }) {
         <p className="font-lexend text-xs leading-5 text-slate-500 mt-2">Each stablecoin instruction is unique to a mission and quote. The network and country must be approved before an address can be issued.</p>
         {data?.mission_payment_instructions?.length ? <div className="mt-4 space-y-3">
           {data.mission_payment_instructions.map(item => <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3 last:border-0">
-            <div><p className="font-lexend text-xs font-medium text-slate-900">{item.mission_id}</p><p className="font-lexend text-[11px] text-slate-500 mt-1">{amount(item.expected_amount, item.expected_currency_code)} · Expires {new Date(item.expires_at).toLocaleString()}</p>{item.payment_address ? <p className="font-mono text-[10px] text-slate-600 break-all mt-2">{item.payment_address}</p> : <p className="font-lexend text-[10px] text-amber-700 mt-2">Quidax address generation pending — do not send funds yet.</p>}{item.destination_tag && <p className="font-lexend text-[10px] text-slate-500 mt-1">Tag: {item.destination_tag}</p>}</div>
+            <div><p className="font-lexend text-xs font-medium text-slate-900">{item.mission_id}</p><p className="font-lexend text-[11px] text-slate-500 mt-1">{amount(item.expected_amount, item.expected_currency_code)} · {item.network_code || "Network pending"} · Expires {new Date(item.expires_at).toLocaleString()}</p>{item.payment_address ? <p className="font-mono text-[10px] text-slate-600 break-all mt-2">{item.payment_address}</p> : <p className="font-lexend text-[10px] text-amber-700 mt-2">Quidax address generation pending — do not send funds yet.</p>}{item.destination_tag && <p className="font-lexend text-[10px] text-slate-500 mt-1">Tag: {item.destination_tag}</p>}</div>
             <span className="text-[10px] font-lexend rounded-full bg-slate-100 text-slate-700 px-2.5 py-1">{statusLabel(item.instruction_status)}</span>
           </div>)}
         </div> : <p className="font-lexend text-xs text-slate-500 mt-4">No mission-specific stablecoin payment instructions have been issued.</p>}
