@@ -177,6 +177,12 @@ async function handleStablecoinAddress(request: Request, env: FinanceEnv, origin
     return json(503, { success: false, error: "QUIDAX_CAPABILITY_NOT_ENABLED" }, origin);
   }
 
+  const { data: competingBankInstruction, error: competingBankError } = await ctx.admin.from("broker_mission_bank_payment_instructions")
+    .select("id").eq("broker_id", ctx.brokerId).eq("mission_id", missionId).eq("pricing_snapshot_id", pricingSnapshotId)
+    .in("instruction_status", ["ACTIVE","PAYMENT_DECLARED","PAYMENT_PENDING_VERIFICATION","REVIEW_REQUIRED"]).limit(1).maybeSingle();
+  if (competingBankError) throw competingBankError;
+  if (competingBankInstruction) return json(409, { success: false, error: "MISSION_PAYMENT_RAIL_ALREADY_ISSUED", message: "A bank payment instruction is already active for this mission quote. Cancel or expire it before issuing a different payment rail." }, origin);
+
   const idem = `broker:${ctx.brokerId}:mission:${missionId}:quote:${pricingSnapshotId}:asset:${asset.id}:network:${network.id}`;
   const { data: priorInstruction, error: priorError } = await ctx.admin.from("broker_mission_payment_instructions")
     .select("id,instruction_status,payment_address,destination_tag,expected_amount,expected_currency_code,expires_at")
@@ -544,6 +550,12 @@ async function handleMissionBankInstruction(request: Request, env: FinanceEnv, o
       destination.currency_code !== "USD" || !destination.details_ciphertext) {
     return json(403, { success: false, error: "VERIFIED_USD_COLLECTION_DESTINATION_REQUIRED", message: "A verified USD collection account in the broker's verified country is required. NGN collection requires a verified FX quote, which is not currently connected to this broker flow." }, origin);
   }
+
+  const { data: competingCryptoInstruction, error: competingCryptoError } = await ctx.admin.from("broker_mission_payment_instructions")
+    .select("id").eq("broker_id", ctx.brokerId).eq("mission_id", missionId).eq("pricing_snapshot_id", pricingSnapshotId)
+    .in("instruction_status", ["ACTIVE","PAYMENT_PENDING","REVIEW_REQUIRED"]).limit(1).maybeSingle();
+  if (competingCryptoError) throw competingCryptoError;
+  if (competingCryptoInstruction) return json(409, { success: false, error: "MISSION_PAYMENT_RAIL_ALREADY_ISSUED", message: "A stablecoin payment address is already active for this mission quote. Cancel or expire it before issuing a different payment rail." }, origin);
 
   const idempotencyKey = `broker-bank-instruction:${ctx.brokerId}:${missionId}:${pricingSnapshotId}:${destination.id}`;
   const { data: existingInstruction, error: existingInstructionError } = await ctx.admin.from("broker_mission_bank_payment_instructions")
