@@ -292,7 +292,7 @@ async function handleStablecoinAddress(request: Request, env: FinanceEnv, origin
 
     const { data: instruction, error: instructionError } = await ctx.admin.from("broker_mission_payment_instructions").insert({
       broker_id: ctx.brokerId, mission_id: missionId, pricing_snapshot_id: pricingSnapshotId,
-      provider_id: provider.id, financial_account_id: account.id, asset_id: asset.id, network_id: network.id,
+      provider_id: provider.id, financial_account_id: account.id, provisioning_request_id: requestRow.id, asset_id: asset.id, network_id: network.id,
       country_code: country, provider_customer_reference: customerId, provider_address_reference: addressReference,
       payment_address: walletAddress, destination_tag: addressPayload.data.destination_tag || null,
       expected_amount: quote.client_total, expected_currency_code: currency,
@@ -312,7 +312,7 @@ async function handleStablecoinAddress(request: Request, env: FinanceEnv, origin
       if (addressEventError && addressEventError.code !== "23505") throw addressEventError;
     }
     await ctx.admin.from("broker_financial_account_provisioning_requests").update({
-      request_status: "ACTIVE", provider_request_reference: String(addressReference), completed_at: new Date().toISOString(),
+      request_status: instructionStatus, provider_request_reference: String(addressReference), completed_at: walletAddress ? new Date().toISOString() : null,
     }).eq("id", requestRow.id);
     await ctx.admin.from("broker_access_audit").insert({
       broker_id: ctx.brokerId, actor_auth_user_id: ctx.user.id, subject_auth_user_id: ctx.user.id,
@@ -366,7 +366,7 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
       return json(400, { success: false, error: "INCOMPLETE_WALLET_ADDRESS_EVENT" });
     }
     const { data: instruction, error: addressLookupError } = await admin.from("broker_mission_payment_instructions")
-      .select("id,broker_id,mission_id,financial_account_id,provider_id,asset_id,network_id,expected_currency_code,instruction_status,expires_at")
+      .select("id,broker_id,mission_id,financial_account_id,provisioning_request_id,provider_id,asset_id,network_id,expected_currency_code,instruction_status,expires_at")
       .eq("provider_customer_reference", addressUserId).eq("provider_address_reference", addressReference)
       .eq("expected_currency_code", addressCurrency).maybeSingle();
     if (addressLookupError) throw addressLookupError;
@@ -407,6 +407,11 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
     await admin.from("broker_financial_accounts").update({
       wallet_address: generatedAddress, account_status: "ACTIVE", updated_at: new Date().toISOString(),
     }).eq("id", instruction.financial_account_id);
+    if (instruction.provisioning_request_id) {
+      await admin.from("broker_financial_account_provisioning_requests").update({
+        request_status: "ACTIVE", completed_at: new Date().toISOString(),
+      }).eq("id", instruction.provisioning_request_id);
+    }
     const { error: addressEventError } = await admin.from("broker_financial_events").insert({
       broker_id: instruction.broker_id, mission_id: instruction.mission_id, provider_id: instruction.provider_id,
       provider_account_id: instruction.financial_account_id, asset_id: instruction.asset_id, network_id: instruction.network_id,
