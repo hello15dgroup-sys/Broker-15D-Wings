@@ -244,6 +244,16 @@ async function handleStablecoinAddress(request: Request, env: FinanceEnv, origin
       request_status: "PROVISIONING", provider_request_reference: String(customerId),
     }).eq("id", requestRow.id);
 
+    const walletResponse = await fetch(`https://openapi.quidax.io/exchange-open-api/api/v1/users/${encodeURIComponent(customerId)}/wallets/${encodeURIComponent(currency.toLowerCase())}`, {
+      headers: { Authorization: `Bearer ${env.QUIDAX_API_SECRET}`, Accept: "application/json" },
+    });
+    if (!walletResponse.ok) throw new Error(`QUIDAX_WALLET_LOOKUP_FAILED_${walletResponse.status}`);
+    const walletPayload: any = await walletResponse.json().catch(() => ({}));
+    const providerNetworks = Array.isArray(walletPayload?.data?.networks) ? walletPayload.data.networks : [];
+    const providerNetwork = providerNetworks.find((candidate: any) =>
+      String(candidate?.id || "").toLowerCase() === networkCode && candidate?.deposits_enabled === true);
+    if (!providerNetwork) throw new Error("QUIDAX_NETWORK_NOT_ENABLED_FOR_BROKER_WALLET");
+
     const addressUrl = new URL(`https://openapi.quidax.io/exchange-open-api/api/v1/users/${encodeURIComponent(customerId)}/wallets/${encodeURIComponent(currency.toLowerCase())}/addresses`);
     addressUrl.searchParams.set("network", networkCode);
     const addressResponse = await fetch(addressUrl.toString(), { method: "POST", headers: quidaxHeaders });
