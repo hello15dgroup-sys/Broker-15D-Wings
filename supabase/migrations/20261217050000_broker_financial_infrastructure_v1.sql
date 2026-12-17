@@ -166,7 +166,7 @@ create table if not exists public.broker_payment_rail_rules (
   check (rule_status = 'APPROVED' or enabled = false)
 );
 create unique index if not exists broker_payment_rail_rules_unique
-  on public.broker_payment_rail_rules (country_code, asset_id, coalesce(network_id, '00000000-0000-0000-0000-000000000000'::uuid), coalesce(provider_id, '00000000-0000-0000-0000-000000000000'::uuid), operation);
+  on public.broker_payment_rail_rules (country_code, asset_id, (coalesce(network_id, '00000000-0000-0000-0000-000000000000'::uuid)), (coalesce(provider_id, '00000000-0000-0000-0000-000000000000'::uuid)), operation);
 
 create table if not exists public.broker_pricing_snapshots (
   id uuid primary key default gen_random_uuid(),
@@ -395,11 +395,11 @@ create or replace function public.reject_broker_financial_event_mutation()
 returns trigger
 language plpgsql
 set search_path = public
-as $
+as $broker_financial_event$
 begin
   raise exception 'BROKER_FINANCIAL_EVENTS_ARE_APPEND_ONLY';
 end;
-$;
+$broker_financial_event$;
 
 drop trigger if exists broker_financial_events_append_only on public.broker_financial_events;
 create trigger broker_financial_events_append_only
