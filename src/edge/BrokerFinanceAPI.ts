@@ -228,15 +228,15 @@ async function handleStablecoinAddress(request: Request, env: FinanceEnv, origin
         .eq("broker_id", ctx.brokerId).eq("provider_id", provider.id)
         .eq("account_kind", "STABLECOIN_COLLECTION").not("provider_customer_reference", "is", null)
         .limit(1).maybeSingle(),
-      ctx.admin.from("broker_financial_account_provisioning_requests").select("provider_request_reference")
+      ctx.admin.from("broker_financial_account_provisioning_requests").select("provider_customer_reference")
         .eq("broker_id", ctx.brokerId).eq("provider_id", provider.id)
-        .eq("account_kind", "STABLECOIN_COLLECTION").not("provider_request_reference", "is", null)
+        .eq("account_kind", "STABLECOIN_COLLECTION").not("provider_customer_reference", "is", null)
         .order("created_at", { ascending: false }).limit(1).maybeSingle(),
     ]);
     if (customerLookupError) throw customerLookupError;
     if (priorProvisioningError) throw priorProvisioningError;
 
-    let customerId = existingCustomerAccount?.provider_customer_reference || priorProvisioning?.provider_request_reference || null;
+    let customerId = existingCustomerAccount?.provider_customer_reference || priorProvisioning?.provider_customer_reference || null;
     if (!customerId) {
       const firstName = safeText(ctx.broker.legal_first_name || ctx.broker.first_name, 60);
       const lastName = safeText(ctx.broker.legal_last_name || ctx.broker.last_name, 60);
@@ -252,7 +252,7 @@ async function handleStablecoinAddress(request: Request, env: FinanceEnv, origin
     }
 
     const { error: customerReferenceError } = await ctx.admin.from("broker_financial_account_provisioning_requests").update({
-      request_status: "PROVISIONING", provider_request_reference: String(customerId),
+      request_status: "PROVISIONING", provider_request_reference: String(customerId), provider_customer_reference: String(customerId),
     }).eq("id", requestRow.id);
     if (customerReferenceError) throw customerReferenceError;
 
@@ -312,7 +312,7 @@ async function handleStablecoinAddress(request: Request, env: FinanceEnv, origin
       if (addressEventError && addressEventError.code !== "23505") throw addressEventError;
     }
     await ctx.admin.from("broker_financial_account_provisioning_requests").update({
-      request_status: instructionStatus, provider_request_reference: String(addressReference), completed_at: walletAddress ? new Date().toISOString() : null,
+      request_status: instructionStatus, provider_request_reference: String(customerId), provider_customer_reference: String(customerId), provider_address_reference: String(addressReference), completed_at: walletAddress ? new Date().toISOString() : null,
     }).eq("id", requestRow.id);
     await ctx.admin.from("broker_access_audit").insert({
       broker_id: ctx.brokerId, actor_auth_user_id: ctx.user.id, subject_auth_user_id: ctx.user.id,
@@ -372,7 +372,7 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
     if (addressLookupError) throw addressLookupError;
     if (!instruction) {
       const { data: pendingBroker, error: pendingBrokerError } = await admin.from("broker_financial_account_provisioning_requests")
-        .select("id").eq("provider_request_reference", addressUserId).eq("account_kind", "STABLECOIN_COLLECTION").limit(1).maybeSingle();
+        .select("id").eq("provider_customer_reference", addressUserId).eq("account_kind", "STABLECOIN_COLLECTION").limit(1).maybeSingle();
       if (pendingBrokerError) throw pendingBrokerError;
       return pendingBroker
         ? json(503, { success: false, error: "MISSION_ADDRESS_RECORD_NOT_READY" })
