@@ -406,7 +406,8 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
     if (addressLookupError) throw addressLookupError;
     if (!instruction) {
       const { data: pendingBroker, error: pendingBrokerError } = await admin.from("broker_financial_account_provisioning_requests")
-        .select("id").eq("provider_customer_reference", addressUserId).eq("account_kind", "STABLECOIN_COLLECTION").limit(1).maybeSingle();
+        .select("id").eq("provider_customer_reference", addressUserId).eq("account_kind", "STABLECOIN_COLLECTION")
+        .in("request_status", ["QUEUED","PROVISIONING"]).limit(1).maybeSingle();
       if (pendingBrokerError) throw pendingBrokerError;
       return pendingBroker
         ? json(503, { success: false, error: "MISSION_ADDRESS_RECORD_NOT_READY" })
