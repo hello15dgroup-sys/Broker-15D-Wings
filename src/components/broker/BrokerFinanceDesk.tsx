@@ -158,7 +158,7 @@ export default function BrokerFinanceDesk({ brokerId }: { brokerId: string }) {
         <ShieldCheck className="w-5 h-5 text-[#1877F2] shrink-0 mt-0.5" />
         <div>
           <p className="font-lexend text-sm font-medium text-slate-900">Financial separation is enforced.</p>
-          <p className="font-lexend text-xs leading-5 text-slate-600 mt-1">Client mission receipts are not broker earnings. Markup is recorded against a verified mission quote. A payment reference or wallet address is not settlement proof; only verified provider or Finance Ops evidence can confirm receipt.</p>
+          <p className="font-lexend text-xs leading-5 text-slate-600 mt-1">Client mission receipts are not broker earnings. Markup is recorded against a verified mission quote and shown separately in Payment Trace; it is not counted as withdrawable wallet balance. A payment reference or wallet address is not settlement proof; only verified provider or Finance Ops evidence can confirm receipt.</p>
         </div>
       </div>
 
