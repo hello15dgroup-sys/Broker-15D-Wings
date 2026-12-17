@@ -464,7 +464,7 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
   const expectedUnits = decimalUnits(instruction.expected_amount, decimals);
   const exactAmount = receivedUnits !== null && expectedUnits !== null && receivedUnits === expectedUnits;
   const withinExpiry = instruction.instruction_status !== "EXPIRED" && Date.parse(instruction.expires_at) > Date.now();
-  const finalInstructionStatus = confirmed ? (exactAmount && withinExpiry ? "PAID" : "REVIEW_REQUIRED") : "PAYMENT_PENDING";
+  const finalInstructionStatus = confirmed ? (exactAmount && withinExpiry ? "PAID" : "REVIEW_REQUIRED") : (withinExpiry ? "PAYMENT_PENDING" : "REVIEW_REQUIRED");
   if (instruction.instruction_status !== "PAID") {
     await admin.from("broker_mission_payment_instructions").update({
       instruction_status: finalInstructionStatus, updated_at: new Date().toISOString(),
@@ -496,7 +496,7 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
     broker_id: instruction.broker_id, mission_id: instruction.mission_id, provider_id: provider.id,
     provider_account_id: instruction.financial_account_id, asset_id: instruction.asset_id, network_id: instruction.network_id,
     event_type: confirmed ? "COLLECTION_CONFIRMED" : "COLLECTION_PENDING",
-    event_status: confirmed ? (exactAmount && withinExpiry ? "CONFIRMED" : "REVIEW_REQUIRED") : "PENDING",
+    event_status: confirmed ? (exactAmount && withinExpiry ? "CONFIRMED" : "REVIEW_REQUIRED") : (withinExpiry ? "PENDING" : "REVIEW_REQUIRED"),
     amount: Number(verifiedAmount || 0), fee_amount: Number(data.fee || 0), currency_code: currency,
     provider_transaction_reference: null, provider_event_reference: `${depositId}:${eventName}:${verifiedStatus || "unknown"}`, blockchain_transaction_hash: data.txid || null,
     idempotency_key: idem, occurred_at: data.created_at || null, verified_at: confirmed ? new Date().toISOString() : null,
