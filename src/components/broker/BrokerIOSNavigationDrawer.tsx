@@ -23,7 +23,9 @@ import {
   ArrowUpRight,
   Code,
   Mail,
-  Calculator
+  Calculator,
+  Wallet,
+  BookOpen
 } from 'lucide-react';
 
 export type BrokerTabType = 
@@ -33,7 +35,9 @@ export type BrokerTabType =
   | 'operational_radar' 
   | 'team_management'
   | 'customization' 
-  | 'manifest';
+  | 'manifest'
+  | 'wallet'
+  | 'school';
 
 export type CrmSubTabType = 
   | 'tasks' 
@@ -250,6 +254,38 @@ export const BrokerIOSNavigationDrawer: React.FC<BrokerIOSNavigationDrawerProps>
                       <div>
                         <span className="text-xs font-medium">CRM & Sales Desk</span>
                         <p className="text-[11px] text-slate-500">Pipeline, clients, deals, and tasks</p>
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-slate-400" />
+                  </button>
+
+                  <button
+                    onClick={() => handleTabClick('wallet')}
+                    className={`w-full p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer ${
+                      activeTab === 'wallet' ? 'bg-blue-50/80 text-blue-900 font-medium' : 'hover:bg-white text-slate-800'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <Wallet className="w-4 h-4 text-[#1877F2]" />
+                      <div>
+                        <span className="text-xs font-medium">Broker Wallet</span>
+                        <p className="text-[11px] text-slate-500">Commission records, collection and payouts</p>
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-slate-400" />
+                  </button>
+
+                  <button
+                    onClick={() => handleTabClick('school')}
+                    className={`w-full p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer ${
+                      activeTab === 'school' ? 'bg-blue-50/80 text-blue-900 font-medium' : 'hover:bg-white text-slate-800'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <BookOpen className="w-4 h-4 text-[#1877F2]" />
+                      <div>
+                        <span className="text-xs font-medium">School of Brokerage</span>
+                        <p className="text-[11px] text-slate-500">Mission Integrity and broker standards</p>
                       </div>
                     </div>
                     <ChevronRight className="w-4 h-4 text-slate-400" />
