@@ -191,6 +191,26 @@ create index if not exists broker_pricing_snapshots_mission_idx
   on public.broker_pricing_snapshots (broker_id, mission_id, created_at desc);
 
 
+create table if not exists public.broker_mission_bank_payment_instructions (
+  id uuid primary key default gen_random_uuid(),
+  broker_id uuid not null references public.brokers(id) on delete restrict,
+  mission_id text not null references public.missions(id) on delete restrict,
+  pricing_snapshot_id uuid not null references public.broker_pricing_snapshots(id) on delete restrict,
+  collection_destination_id uuid not null references public.broker_collection_destinations(id) on delete restrict,
+  payment_reference text not null unique,
+  expected_amount numeric(24,8) not null check (expected_amount > 0),
+  currency_code text not null,
+  instruction_status text not null default 'ACTIVE'
+    check (instruction_status in ('ACTIVE','PAYMENT_DECLARED','PAYMENT_PENDING_VERIFICATION','PAID','EXPIRED','CANCELLED','REVIEW_REQUIRED')),
+  destination_snapshot_ciphertext bytea not null,
+  destination_display_snapshot jsonb not null default '{}'::jsonb check (jsonb_typeof(destination_display_snapshot) = 'object'),
+  expires_at timestamptz not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists broker_mission_bank_instructions_owner_idx
+  on public.broker_mission_bank_payment_instructions (broker_id, mission_id, created_at desc);
+
 create table if not exists public.broker_mission_payment_instructions (
   id uuid primary key default gen_random_uuid(),
   broker_id uuid not null references public.brokers(id) on delete restrict,
@@ -256,10 +276,34 @@ create index if not exists broker_financial_events_owner_idx
 create index if not exists broker_financial_events_mission_idx
   on public.broker_financial_events (mission_id, created_at desc);
 
+create table if not exists public.broker_payout_destinations (
+  id uuid primary key default gen_random_uuid(),
+  broker_id uuid not null references public.brokers(id) on delete restrict,
+  destination_type text not null check (destination_type in ('BANK_ACCOUNT','CRYPTO_WALLET')),
+  country_code char(2) not null,
+  currency_code text not null,
+  asset_id uuid references public.financial_assets(id) on delete restrict,
+  network_id uuid references public.financial_networks(id) on delete restrict,
+  provider_id uuid references public.financial_providers(id) on delete restrict,
+  provider_beneficiary_reference text,
+  details_ciphertext bytea not null,
+  display_name text,
+  bank_name text,
+  masked_identifier text not null,
+  verification_status text not null default 'PENDING'
+    check (verification_status in ('PENDING','SUBMITTED','VERIFIED','REJECTED','SUSPENDED')),
+  is_default boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check ((destination_type <> 'CRYPTO_WALLET') or (asset_id is not null and network_id is not null))
+);
+create index if not exists broker_payout_destinations_owner_idx
+  on public.broker_payout_destinations (broker_id, verification_status, destination_type);
+
 create table if not exists public.broker_withdrawal_requests (
   id uuid primary key default gen_random_uuid(),
   broker_id uuid not null references public.brokers(id) on delete restrict,
-  destination_id uuid not null references public.broker_collection_destinations(id) on delete restrict,
+  destination_id uuid not null references public.broker_payout_destinations(id) on delete restrict,
   provider_id uuid references public.financial_providers(id) on delete restrict,
   asset_id uuid not null references public.financial_assets(id) on delete restrict,
   network_id uuid references public.financial_networks(id) on delete restrict,
@@ -294,6 +338,8 @@ alter table public.broker_financial_profiles enable row level security;
 alter table public.broker_financial_accounts enable row level security;
 alter table public.broker_financial_account_provisioning_requests enable row level security;
 alter table public.broker_collection_destinations enable row level security;
+alter table public.broker_payout_destinations enable row level security;
+alter table public.broker_mission_bank_payment_instructions enable row level security;
 alter table public.broker_payment_rail_rules enable row level security;
 alter table public.broker_pricing_snapshots enable row level security;
 alter table public.broker_financial_events enable row level security;
@@ -301,12 +347,12 @@ alter table public.broker_mission_payment_instructions enable row level security
 alter table public.broker_withdrawal_requests enable row level security;
 
 revoke all on public.broker_financial_profiles, public.broker_financial_accounts,
-  public.broker_financial_account_provisioning_requests, public.broker_collection_destinations,
+  public.broker_financial_account_provisioning_requests, public.broker_collection_destinations, public.broker_payout_destinations, public.broker_mission_bank_payment_instructions,
   public.broker_payment_rail_rules, public.broker_pricing_snapshots,
   public.broker_financial_events, public.broker_mission_payment_instructions, public.broker_withdrawal_requests
 from anon, authenticated;
 grant all on public.broker_financial_profiles, public.broker_financial_accounts,
-  public.broker_financial_account_provisioning_requests, public.broker_collection_destinations,
+  public.broker_financial_account_provisioning_requests, public.broker_collection_destinations, public.broker_payout_destinations, public.broker_mission_bank_payment_instructions,
   public.broker_payment_rail_rules, public.broker_pricing_snapshots,
   public.broker_financial_events, public.broker_mission_payment_instructions, public.broker_withdrawal_requests
 to service_role;
