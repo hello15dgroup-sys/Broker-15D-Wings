@@ -10,6 +10,10 @@ VIP_APP_ORIGIN = "https://vip.15dwings.com.ng"
 # Note: Securely provide the Supabase secrets using wrangler secret put
 # > npx wrangler secret put SUPABASE_URL
 # > npx wrangler secret put SUPABASE_SERVICE_ROLE_KEY
+# > npx wrangler secret put QUIDAX_API_SECRET
+# > npx wrangler secret put QUIDAX_WEBHOOK_SECRET
+# > npx wrangler secret put BROKER_FINANCE_ENCRYPTION_KEY
+# BROKER_FINANCE_ENCRYPTION_KEY must be a base64-encoded 32-byte AES-256 key.
 
 [[r2_buckets]]
 binding = "OPERATOR_DOCS"
