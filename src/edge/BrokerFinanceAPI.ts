@@ -400,7 +400,7 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
       return json(400, { success: false, error: "INCOMPLETE_WALLET_ADDRESS_EVENT" });
     }
     const { data: instruction, error: addressLookupError } = await admin.from("broker_mission_payment_instructions")
-      .select("id,broker_id,mission_id,financial_account_id,provisioning_request_id,provider_id,asset_id,network_id,expected_currency_code,instruction_status,expires_at")
+      .select("id,broker_id,mission_id,financial_account_id,payment_claim_id,provisioning_request_id,provider_id,asset_id,network_id,expected_currency_code,instruction_status,expires_at")
       .eq("provider_customer_reference", addressUserId).eq("provider_address_reference", addressReference)
       .eq("expected_currency_code", addressCurrency).maybeSingle();
     if (addressLookupError) throw addressLookupError;
@@ -414,6 +414,7 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
     }
     if (instruction.instruction_status === "EXPIRED" || Date.parse(instruction.expires_at) <= Date.now()) {
       await admin.from("broker_mission_payment_instructions").update({ instruction_status: "EXPIRED", updated_at: new Date().toISOString() }).eq("id", instruction.id);
+      await updateMissionPaymentClaim(admin, instruction.payment_claim_id, "EXPIRED");
       await admin.from("broker_financial_events").insert({
         broker_id: instruction.broker_id, mission_id: instruction.mission_id, provider_id: instruction.provider_id,
         provider_account_id: instruction.financial_account_id, asset_id: instruction.asset_id, network_id: instruction.network_id,
@@ -426,6 +427,7 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
     const { data: network } = await admin.from("financial_networks").select("network_code").eq("id", instruction.network_id).maybeSingle();
     if (!network || String(network.network_code).toLowerCase() !== generatedNetwork) {
       await admin.from("broker_mission_payment_instructions").update({ instruction_status: "REVIEW_REQUIRED", updated_at: new Date().toISOString() }).eq("id", instruction.id);
+      await updateMissionPaymentClaim(admin, instruction.payment_claim_id, "REVIEW_REQUIRED");
       await admin.from("broker_financial_events").insert({
         broker_id: instruction.broker_id, mission_id: instruction.mission_id, provider_id: instruction.provider_id,
         provider_account_id: instruction.financial_account_id, asset_id: instruction.asset_id, network_id: instruction.network_id,
@@ -438,6 +440,7 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
     await admin.from("broker_mission_payment_instructions").update({
       payment_address: generatedAddress, instruction_status: "ACTIVE", updated_at: new Date().toISOString(),
     }).eq("id", instruction.id);
+    await updateMissionPaymentClaim(admin, instruction.payment_claim_id, "ACTIVE");
     await admin.from("broker_financial_accounts").update({
       wallet_address: generatedAddress, account_status: "ACTIVE", updated_at: new Date().toISOString(),
     }).eq("id", instruction.financial_account_id);
@@ -467,7 +470,7 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
   const paymentAddressId = safeText(data?.payment_address?.id, 120);
   if (!paymentAddressId) return json(200, { success: true, ignored: true, reason: "DEPOSIT_ADDRESS_REFERENCE_MISSING" });
   const { data: instruction, error: instructionError } = await admin.from("broker_mission_payment_instructions")
-    .select("id,broker_id,mission_id,pricing_snapshot_id,financial_account_id,asset_id,network_id,provider_id,expected_amount,expected_currency_code,instruction_status,expires_at")
+    .select("id,broker_id,mission_id,pricing_snapshot_id,financial_account_id,payment_claim_id,asset_id,network_id,provider_id,expected_amount,expected_currency_code,instruction_status,expires_at")
     .eq("provider_customer_reference", quidaxUserId).eq("provider_address_reference", paymentAddressId)
     .eq("expected_currency_code", currency).maybeSingle();
   if (instructionError) throw instructionError;
@@ -477,6 +480,7 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
     await admin.from("broker_mission_payment_instructions").update({
       instruction_status: "REVIEW_REQUIRED", updated_at: new Date().toISOString(),
     }).eq("id", instruction.id).neq("instruction_status", "PAID");
+    await updateMissionPaymentClaim(admin, instruction.payment_claim_id, "REVIEW_REQUIRED");
     const { data: failureProvider } = await admin.from("financial_providers").select("id").eq("provider_code", "QUIDAX").maybeSingle();
     if (failureProvider) {
       const { error: failedEventError } = await admin.from("broker_financial_events").insert({
