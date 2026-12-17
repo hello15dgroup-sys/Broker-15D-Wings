@@ -431,7 +431,7 @@ async function handleBankDestination(request: Request, env: FinanceEnv, origin: 
 }
 
 async function decryptFinancialDetails(secret: string, ciphertext: string): Promise<Record<string, string>> {
-  const hex = ciphertext.replace(/^\\\\x/, "");
+  const hex = ciphertext.startsWith(String.fromCharCode(92) + "x") ? ciphertext.slice(2) : ciphertext;
   if (!/^[0-9a-f]+$/i.test(hex) || hex.length < 56 || hex.length % 2 !== 0) throw new Error("INVALID_ENCRYPTED_FINANCIAL_DETAILS");
   const bytes = new Uint8Array(hex.match(/.{2}/g)!.map((part) => parseInt(part, 16)));
   const iv = bytes.slice(0, 12);
