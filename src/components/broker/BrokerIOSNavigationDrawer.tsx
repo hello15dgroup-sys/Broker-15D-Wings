@@ -62,6 +62,7 @@ interface BrokerIOSNavigationDrawerProps {
   onSelectCrmSubTab?: (subTab: CrmSubTabType) => void;
   hasVerifiedOperator: boolean;
   showTeamManagement?: boolean;
+  showFinanceDesk?: boolean;
   brokerCompanyName?: string;
   brokerEmail?: string;
   brokerName?: string;
@@ -84,6 +85,7 @@ export const BrokerIOSNavigationDrawer: React.FC<BrokerIOSNavigationDrawerProps>
   onSelectCrmSubTab,
   hasVerifiedOperator,
   showTeamManagement = false,
+  showFinanceDesk = false,
   brokerCompanyName = '15D Wings for Brokers',
   brokerEmail,
   brokerName,
@@ -260,6 +262,7 @@ export const BrokerIOSNavigationDrawer: React.FC<BrokerIOSNavigationDrawerProps>
                     <ChevronRight className="w-4 h-4 text-slate-400" />
                   </button>
 
+                  {showFinanceDesk && (
                   <button
                     onClick={() => handleTabClick('wallet')}
                     className={`w-full p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer ${
@@ -276,6 +279,7 @@ export const BrokerIOSNavigationDrawer: React.FC<BrokerIOSNavigationDrawerProps>
                     <ChevronRight className="w-4 h-4 text-slate-400" />
                   </button>
 
+                  )}
                   <button
                     onClick={() => handleTabClick('integrity')}
                     className={`w-full p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer ${
