@@ -110,7 +110,7 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
   const [stablecoinRoutes, setStablecoinRoutes] = useState<Array<{ currency: string; asset_name: string; network: string; provider: string }>>([]);
   const [selectedStablecoinRoute, setSelectedStablecoinRoute] = useState("");
   const [creatingPaymentInstruction, setCreatingPaymentInstruction] = useState(false);
-  const [paymentInstruction, setPaymentInstruction] = useState<{ payment_address: string; expected_amount: number; expected_currency_code: string; destination_tag?: string | null } | null>(null);
+  const [paymentInstruction, setPaymentInstruction] = useState<{ id: string; payment_address?: string | null; expected_amount: number; expected_currency_code: string; instruction_status: string; destination_tag?: string | null } | null>(null);
   const [paymentInstructionError, setPaymentInstructionError] = useState("");
   const [bankCollectionDestinations, setBankCollectionDestinations] = useState<Array<{ id: string; bank_name?: string; display_name?: string; masked_identifier: string; currency_code: string }>>([]);
   const [selectedBankDestination, setSelectedBankDestination] = useState("");
@@ -232,7 +232,7 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
         cache: "no-store",
       });
       const payload = await response.json().catch(() => ({}));
-      if (!response.ok || !payload.success || !payload.data?.payment_address) {
+      if (!response.ok || !payload.success || !payload.data?.id) {
         throw new Error(payload.message || payload.error || "A stablecoin payment instruction could not be created.");
       }
       setPaymentInstruction(payload.data);
@@ -243,6 +243,32 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
     }
   };
 
+
+
+  const handleRefreshStablecoinInstruction = async () => {
+    if (!pricingSnapshotId || !selectedStablecoinRoute) return;
+    setCreatingPaymentInstruction(true);
+    setPaymentInstructionError("");
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (!token) throw new Error("Your broker session has expired. Sign in again.");
+      const [currency, network] = selectedStablecoinRoute.split(":");
+      const query = new URLSearchParams({ mission_id: missionId, pricing_snapshot_id: pricingSnapshotId, currency, network });
+      const response = await fetch(`/api/broker/finance/stablecoin-instruction?${query.toString()}`, {
+        headers: { Authorization: `Bearer ${token}` }, cache: "no-store",
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload.success || !payload.data?.id) {
+        throw new Error(payload.message || payload.error || "The mission payment instruction could not be found.");
+      }
+      setPaymentInstruction(payload.data);
+    } catch (error) {
+      setPaymentInstructionError(error instanceof Error ? error.message : "Could not refresh the payment address.");
+    } finally {
+      setCreatingPaymentInstruction(false);
+    }
+  };
 
   const handleCreateBankInstruction = async () => {
     if (!pricingSnapshotId || !selectedBankDestination) return;
@@ -542,10 +568,15 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
                 <div className="rounded-lg bg-white border border-slate-200 p-3">
                   <p className="font-lexend text-[10px] uppercase tracking-wider text-slate-500">Send exactly</p>
                   <p className="font-lexend text-lg font-semibold text-slate-900 mt-1">{paymentInstruction.expected_amount} {paymentInstruction.expected_currency_code}</p>
-                  <p className="font-lexend text-[10px] uppercase tracking-wider text-slate-500 mt-3">Mission payment address</p>
-                  <p className="font-mono text-xs text-slate-900 break-all mt-1">{paymentInstruction.payment_address}</p>
-                  {paymentInstruction.destination_tag && <p className="font-lexend text-[10px] text-slate-600 mt-2">Destination tag: {paymentInstruction.destination_tag}</p>}
-                  <p className="font-lexend text-[10px] leading-5 text-slate-500 mt-2">15D verifies the provider transaction and amount before the mission payment can be treated as confirmed.</p>
+                  {paymentInstruction.payment_address ? <>
+                    <p className="font-lexend text-[10px] uppercase tracking-wider text-slate-500 mt-3">Mission payment address</p>
+                    <p className="font-mono text-xs text-slate-900 break-all mt-1">{paymentInstruction.payment_address}</p>
+                    {paymentInstruction.destination_tag && <p className="font-lexend text-[10px] text-slate-600 mt-2">Destination tag: {paymentInstruction.destination_tag}</p>}
+                    <p className="font-lexend text-[10px] leading-5 text-slate-500 mt-2">15D verifies the provider transaction and amount before the mission payment can be treated as confirmed.</p>
+                  </> : <>
+                    <p className="font-lexend text-[11px] text-amber-800 mt-3">Quidax is generating this address. Do not send funds until the address appears.</p>
+                    <button type="button" onClick={handleRefreshStablecoinInstruction} disabled={creatingPaymentInstruction} className="mt-3 rounded-lg border border-slate-200 px-3 py-2 text-[11px] font-lexend text-slate-700 disabled:opacity-50">{creatingPaymentInstruction ? "Checking…" : "Check address status"}</button>
+                  </>}
                 </div>
               )}
             </div>
@@ -673,7 +704,7 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
                     {paymentInstruction && (
                       <div className="text-xs text-slate-700 space-y-1">
                         <p>Stablecoin: {selectedStablecoinRoute.replace(":", " · ")}</p>
-                        <p className="font-mono break-all">{paymentInstruction.payment_address}</p>
+                        {paymentInstruction.payment_address ? <p className="font-mono break-all">{paymentInstruction.payment_address}</p> : <p className="text-amber-700">Address generation is pending. Do not send funds yet.</p>}
                         {paymentInstruction.destination_tag && <p>Destination tag: {paymentInstruction.destination_tag}</p>}
                       </div>
                     )}
