@@ -51,6 +51,7 @@ import { FlightTracker } from "../components/FlightTracker";
 import { DecisionEngineCard } from "../components/broker/DecisionEngineCard";
 import BrokerProtocolGuide from "../components/broker/BrokerProtocolGuide";
 import BrokerFinanceDesk from "../components/broker/BrokerFinanceDesk";
+import BrokerMissionIntegrityCard from "../components/broker/BrokerMissionIntegrityCard";
 import { WhiteLabelProposalBuilder } from "../components/broker/WhiteLabelProposalBuilder";
 import { OperatorOnboardingModal } from "../components/broker/OperatorOnboardingModal";
 import { SystemizedCheckoutEngine } from "../components/broker/SystemizedCheckoutEngine";
@@ -3303,6 +3304,17 @@ export default function BrokerPortal() {
                     <span>Broker Wallet</span>
                   </button>
                   <button
+                    onClick={() => setActiveTab("integrity")}
+                    className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-colors whitespace-nowrap cursor-pointer shrink-0 ${
+                      activeTab === "integrity"
+                        ? "bg-[#1877F2] text-white shadow-xs"
+                        : "bg-slate-50 text-slate-700 border border-slate-200 hover:bg-slate-100"
+                    }`}
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>Mission Integrity</span>
+                  </button>
+                  <button
                     onClick={() => setActiveTab("school")}
                     className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-colors whitespace-nowrap cursor-pointer shrink-0 ${
                       activeTab === "school"
@@ -3450,6 +3462,18 @@ export default function BrokerPortal() {
                   transition={{ duration: 0.3, ease: "easeInOut" }}
                 >
                   <BrokerFinanceDesk brokerId={brokerDbRecord?.id || ""} />
+                </motion.div>
+              )}
+
+              {activeTab === "integrity" && (
+                <motion.div
+                  key="broker-tab-integrity"
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -10 }}
+                  transition={{ duration: 0.3, ease: "easeInOut" }}
+                >
+                  <BrokerMissionIntegrityCard missionId={mission?.id || missionId || ""} />
                 </motion.div>
               )}
 
