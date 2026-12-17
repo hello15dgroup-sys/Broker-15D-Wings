@@ -77,6 +77,22 @@ async function resolveBroker(request: Request, env: FinanceEnv) {
   return { admin, user, broker, brokerId: broker.id, teamMemberId, canManageFinance, canCreateMissions };
 }
 
+async function claimMissionPaymentRail(admin: any, brokerId: string, missionId: string, pricingSnapshotId: string, railType: "BANK_TRANSFER" | "STABLECOIN", expiresAt: string) {
+  const { data, error } = await admin.rpc("broker_claim_mission_payment_rail", {
+    p_broker_id: brokerId, p_mission_id: missionId, p_pricing_snapshot_id: pricingSnapshotId,
+    p_rail_type: railType, p_expires_at: expiresAt,
+  });
+  if (error) throw error;
+  if (!data) throw new Error("MISSION_PAYMENT_RAIL_CLAIM_FAILED");
+  return String(data);
+}
+
+async function updateMissionPaymentClaim(admin: any, claimId: string, claimStatus: string) {
+  const { error } = await admin.from("broker_mission_payment_claims")
+    .update({ claim_status: claimStatus, updated_at: new Date().toISOString() }).eq("id", claimId);
+  if (error) throw error;
+}
+
 async function expireStaleMissionInstructions(admin: any, brokerId: string, missionId: string) {
   const now = new Date().toISOString();
   const [cryptoResult, bankResult, claimResult] = await Promise.all([
