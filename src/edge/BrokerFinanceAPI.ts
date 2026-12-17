@@ -746,20 +746,28 @@ async function handleMissionBankInstruction(request: Request, env: FinanceEnv, o
     return json(200, { success: true, data: { ...safeInstruction, bank_details: details } }, origin);
   }
 
-  const paymentReference = "15D-BNK-" + Array.from(crypto.getRandomValues(new Uint8Array(7))).map((b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
   const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  let paymentClaimId: string;
+  try {
+    paymentClaimId = await claimMissionPaymentRail(ctx.admin, ctx.brokerId, missionId, pricingSnapshotId, "BANK_TRANSFER", expiresAt);
+  } catch {
+    return json(409, { success: false, error: "MISSION_PAYMENT_RAIL_ALREADY_CLAIMED", message: "Another payment method is already active or being provisioned for this mission." }, origin);
+  }
+  const paymentReference = "15D-BNK-" + Array.from(crypto.getRandomValues(new Uint8Array(7))).map((b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
   const displaySnapshot = { bank_name: destination.bank_name, account_name: destination.display_name, masked_identifier: destination.masked_identifier, currency_code: destination.currency_code };
   const { data: instruction, error: insertError } = await ctx.admin.from("broker_mission_bank_payment_instructions").insert({
     broker_id: ctx.brokerId, mission_id: missionId, pricing_snapshot_id: pricingSnapshotId,
-    collection_destination_id: destination.id, payment_reference: paymentReference, idempotency_key: idempotencyKey,
+    collection_destination_id: destination.id, payment_claim_id: paymentClaimId, payment_reference: paymentReference, idempotency_key: idempotencyKey,
     expected_amount: quote.client_total, currency_code: quote.currency_code,
     instruction_status: "ACTIVE", destination_snapshot_ciphertext: destination.details_ciphertext,
     destination_display_snapshot: displaySnapshot, expires_at: expiresAt,
   }).select("id,payment_reference,expected_amount,currency_code,instruction_status,expires_at,destination_display_snapshot").single();
   if (insertError) {
+    await updateMissionPaymentClaim(ctx.admin, paymentClaimId, "FAILED");
     if (insertError.code === "23505") return json(409, { success: false, error: "BANK_INSTRUCTION_ALREADY_CREATED", message: "A bank instruction for this mission quote already exists. Refresh the finance desk." }, origin);
     throw insertError;
   }
+  await updateMissionPaymentClaim(ctx.admin, paymentClaimId, "ACTIVE");
   const details = await decryptFinancialDetails(env.BROKER_FINANCE_ENCRYPTION_KEY, String(destination.details_ciphertext));
   await ctx.admin.from("broker_access_audit").insert({
     broker_id: ctx.brokerId, actor_auth_user_id: ctx.user.id, subject_auth_user_id: ctx.user.id,
