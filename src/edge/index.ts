@@ -21,6 +21,7 @@ export interface Env {
   VIP_APP_ORIGIN?: string;
   QUIDAX_API_SECRET?: string;
   QUIDAX_WEBHOOK_SECRET?: string;
+  BROKER_FINANCE_ENCRYPTION_KEY?: string;
   CHAT_DO: DurableObjectNamespace;
   GAS_WEBHOOK_URL: string;
   AI: any;
