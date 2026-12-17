@@ -248,14 +248,12 @@ async function handleStablecoinAddress(request: Request, env: FinanceEnv, origin
       if (!customerResponse.ok || customerPayload?.status !== "success" || !customerId) {
         throw new Error(`QUIDAX_CUSTOMER_CREATE_FAILED_${customerResponse.status}`);
       }
-      await ctx.admin.from("broker_financial_account_provisioning_requests").update({
-        request_status: "PROVISIONING", provider_request_reference: String(customerId),
-      }).eq("id", requestRow.id);
     }
 
-    await ctx.admin.from("broker_financial_account_provisioning_requests").update({
+    const { error: customerReferenceError } = await ctx.admin.from("broker_financial_account_provisioning_requests").update({
       request_status: "PROVISIONING", provider_request_reference: String(customerId),
     }).eq("id", requestRow.id);
+    if (customerReferenceError) throw customerReferenceError;
 
     const walletResponse = await fetch(`https://openapi.quidax.io/exchange-open-api/api/v1/users/${encodeURIComponent(customerId)}/wallets/${encodeURIComponent(currency.toLowerCase())}`, {
       headers: { Authorization: `Bearer ${env.QUIDAX_API_SECRET}`, Accept: "application/json" },
