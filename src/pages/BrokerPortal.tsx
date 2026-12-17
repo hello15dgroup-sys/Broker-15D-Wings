@@ -26,6 +26,8 @@ import {
   Radar,
   Database,
   Menu,
+  Wallet,
+  BookOpen,
 } from "lucide-react";
 import {
   formatCurrency,
@@ -47,6 +49,8 @@ import { MissionClockWidget } from "../components/MissionClockWidget";
 import { FlightTracker } from "../components/FlightTracker";
 
 import { DecisionEngineCard } from "../components/broker/DecisionEngineCard";
+import BrokerProtocolGuide from "../components/broker/BrokerProtocolGuide";
+import BrokerFinanceDesk from "../components/broker/BrokerFinanceDesk";
 import { WhiteLabelProposalBuilder } from "../components/broker/WhiteLabelProposalBuilder";
 import { OperatorOnboardingModal } from "../components/broker/OperatorOnboardingModal";
 import { SystemizedCheckoutEngine } from "../components/broker/SystemizedCheckoutEngine";
@@ -1082,15 +1086,7 @@ export default function BrokerPortal() {
   const [operatorAocNumber, setOperatorAocNumber] = useState("");
   const [operatorEmail, setOperatorEmail] = useState("");
 
-  const [activeTab, setActiveTab] = useState<
-    | "crm_workspace"
-    | "proposal_builder"
-    | "checkout_engine"
-    | "operational_radar"
-    | "team_management"
-    | "customization"
-    | "manifest"
-  >("crm_workspace");
+  const [activeTab, setActiveTab] = useState<BrokerTabType>("crm_workspace");
 
   const [activeCrmSubTab, setActiveCrmSubTab] =
     useState<CrmSubTabType>("tasks");
@@ -1102,7 +1098,7 @@ export default function BrokerPortal() {
   const [showNotifications, setShowNotifications] = useState(false);
 
   /* UI Modal and Interaction States */
-  const [showAIOnboarding, setShowAIOnboarding] = useState(false);
+  const [showBrokerProtocol, setShowBrokerProtocol] = useState(false);
   const [showExperienceIframe, setShowExperienceIframe] = useState(false);
   const [showBookFlightIframe, setShowBookFlightIframe] = useState(false);
   const [isAdjustingFlight, setIsAdjustingFlight] = useState(false);
@@ -1525,11 +1521,11 @@ export default function BrokerPortal() {
     }
   }, [missionId, sessionVerified]);
 
-  const handleCloseOnboarding = () => {
+  const handleCompleteBrokerProtocol = () => {
     try {
-      localStorage.setItem("15d_onboarding_seen", "true");
+      localStorage.setItem("15d_broker_protocol_intro_v1_seen", "true");
     } catch {}
-    setShowAIOnboarding(false);
+    setShowBrokerProtocol(false);
   };
 
   const handleGoogleSignIn = async () => {
@@ -1862,17 +1858,14 @@ export default function BrokerPortal() {
   };
 
   useEffect(() => {
-    if (sessionVerified && activeTab) {
-      try {
-        const hasSeenOnboarding = localStorage.getItem("15d_onboarding_seen");
-        if (!hasSeenOnboarding && mission?.status !== "COMPLETED") {
-          setShowAIOnboarding(true);
-        }
-      } catch {
-        // fallback
-      }
+    if (!sessionVerified) return;
+    try {
+      const hasCompletedProtocolIntro = localStorage.getItem("15d_broker_protocol_intro_v1_seen");
+      if (!hasCompletedProtocolIntro) setShowBrokerProtocol(true);
+    } catch {
+      setShowBrokerProtocol(true);
     }
-  }, [sessionVerified, mission?.status, activeTab]);
+  }, [sessionVerified]);
 
   useEffect(() => {
     if (!missionId || !sessionVerified) return;
@@ -2755,43 +2748,8 @@ export default function BrokerPortal() {
 
         <div className="relative z-10 w-full h-full">
           <AnimatePresence>
-            {showAIOnboarding && (
-              <motion.div
-                key="modal-ai-onboarding"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                className="fixed inset-0 z-[110] flex items-center justify-center bg-white/80 backdrop-blur-md px-4 backdrop-blur-[10px]"
-              >
-                <motion.div
-                  initial={{ y: 20, scale: 0.95 }}
-                  animate={{ y: 0, scale: 1 }}
-                  className="bg-[#111] border border-purple-200 p-8 rounded-[2rem] max-w-sm w-full relative shadow-2xl overflow-hidden"
-                >
-                  <div className="absolute -top-20 -right-20 w-40 h-40 bg-purple-600/20 blur-3xl rounded-full pointer-events-none" />
-                  <h3 className="text-xl font-light mb-4">
-                    Welcome to your Portal
-                  </h3>
-                  <p className="text-sm text-gray-600 font-light leading-relaxed mb-6">
-                    Your portal is ready. Tap the{" "}
-                    <strong className="text-purple-600">
-                      AI Voice Support
-                    </strong>{" "}
-                    button in the bottom right corner at any time to speak with
-                    your assistant.
-                  </p>
-                  <p className="text-sm text-gray-600 font-light leading-relaxed mb-8 border-t border-purple-200 pt-6">
-                    You can also add extra experiences to your flight in the
-                    CABIN EXPERIENCE tab.
-                  </p>
-                  <button
-                    onClick={handleCloseOnboarding}
-                    className="w-full bg-white text-black py-4 rounded-xl text-xs font-light hover:bg-gray-200 transition-all"
-                  >
-                    CONTINUE
-                  </button>
-                </motion.div>
-              </motion.div>
+            {showBrokerProtocol && (
+              <BrokerProtocolGuide mode="modal" onComplete={handleCompleteBrokerProtocol} />
             )}
 
             {showExperienceIframe && (
@@ -3333,6 +3291,28 @@ export default function BrokerPortal() {
                     <Users className="w-3.5 h-3.5" />
                     <span>CRM & Deals</span>
                   </button>
+                  <button
+                    onClick={() => setActiveTab("wallet")}
+                    className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-colors whitespace-nowrap cursor-pointer shrink-0 ${
+                      activeTab === "wallet"
+                        ? "bg-[#1877F2] text-white shadow-xs"
+                        : "bg-slate-50 text-slate-700 border border-slate-200 hover:bg-slate-100"
+                    }`}
+                  >
+                    <Wallet className="w-3.5 h-3.5" />
+                    <span>Broker Wallet</span>
+                  </button>
+                  <button
+                    onClick={() => setActiveTab("school")}
+                    className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-colors whitespace-nowrap cursor-pointer shrink-0 ${
+                      activeTab === "school"
+                        ? "bg-[#1877F2] text-white shadow-xs"
+                        : "bg-slate-50 text-slate-700 border border-slate-200 hover:bg-slate-100"
+                    }`}
+                  >
+                    <BookOpen className="w-3.5 h-3.5" />
+                    <span>Broker School</span>
+                  </button>
                   {brokerDbRecord?.account_type === "ORGANIZATION" &&
                     (!brokerDbRecord?.team_member_id || brokerDbRecord?.team_admin === true) && (
                     <button
@@ -3458,6 +3438,30 @@ export default function BrokerPortal() {
                       );
                     }}
                   />
+                </motion.div>
+              )}
+
+              {activeTab === "wallet" && (
+                <motion.div
+                  key="broker-tab-wallet"
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -10 }}
+                  transition={{ duration: 0.3, ease: "easeInOut" }}
+                >
+                  <BrokerFinanceDesk brokerId={brokerDbRecord?.id || ""} />
+                </motion.div>
+              )}
+
+              {activeTab === "school" && (
+                <motion.div
+                  key="broker-tab-school"
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -10 }}
+                  transition={{ duration: 0.3, ease: "easeInOut" }}
+                >
+                  <BrokerProtocolGuide mode="page" onComplete={() => setActiveTab("crm_workspace")} />
                 </motion.div>
               )}
 
