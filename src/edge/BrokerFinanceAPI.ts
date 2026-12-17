@@ -748,6 +748,30 @@ export async function handleBrokerFinanceAPI(request: Request, env: FinanceEnv, 
     if (pathname === "/api/broker/finance/pricing-snapshot" && request.method === "POST") {
       return await handlePricingSnapshot(request, env, origin);
     }
+    if (pathname === "/api/broker/finance/stablecoin-instruction" && request.method === "GET") {
+      const ctx = await resolveBroker(request, env);
+      if ("error" in ctx) return ctx.error;
+      const url = new URL(request.url);
+      const missionId = safeText(url.searchParams.get("mission_id"), 64);
+      const pricingSnapshotId = safeText(url.searchParams.get("pricing_snapshot_id"), 64);
+      const currency = safeText(url.searchParams.get("currency"), 12).toUpperCase();
+      const networkCode = safeText(url.searchParams.get("network"), 32).toLowerCase();
+      if (!missionId || !pricingSnapshotId || !currency || !networkCode) return json(400, { success: false, error: "MISSION_PAYMENT_LOOKUP_DETAILS_REQUIRED" }, origin);
+      const [{ data: asset, error: assetError }, { data: network, error: networkError }] = await Promise.all([
+        ctx.admin.from("financial_assets").select("id").eq("asset_code", currency).maybeSingle(),
+        ctx.admin.from("financial_networks").select("id").eq("network_code", networkCode).maybeSingle(),
+      ]);
+      if (assetError) throw assetError;
+      if (networkError) throw networkError;
+      if (!asset || !network) return json(404, { success: false, error: "MISSION_PAYMENT_INSTRUCTION_NOT_FOUND" }, origin);
+      const idem = `broker:${ctx.brokerId}:mission:${missionId}:quote:${pricingSnapshotId}:asset:${asset.id}:network:${network.id}`;
+      const { data: instruction, error: instructionError } = await ctx.admin.from("broker_mission_payment_instructions")
+        .select("id,mission_id,payment_address,destination_tag,expected_amount,expected_currency_code,instruction_status,expires_at,created_at")
+        .eq("broker_id", ctx.brokerId).eq("idempotency_key", idem).maybeSingle();
+      if (instructionError) throw instructionError;
+      if (!instruction) return json(404, { success: false, error: "MISSION_PAYMENT_INSTRUCTION_NOT_FOUND" }, origin);
+      return json(200, { success: true, data: instruction }, origin);
+    }
     if (pathname === "/api/broker/finance/stablecoin-address" && request.method === "POST") {
       return await handleStablecoinAddress(request, env, origin);
     }
