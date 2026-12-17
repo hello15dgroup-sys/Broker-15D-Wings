@@ -607,6 +607,7 @@ declare
   v_instruction public.broker_mission_bank_payment_instructions%rowtype;
   v_quote public.broker_pricing_snapshots%rowtype;
   v_asset_id uuid;
+  v_within_expiry boolean;
 begin
   if coalesce(auth.jwt()->>'role','') <> 'service_role' then
     raise exception 'SERVICE_ROLE_REQUIRED';
@@ -634,25 +635,30 @@ begin
     where asset_code=v_instruction.currency_code and asset_status='ACTIVE';
   if v_asset_id is null then raise exception 'BROKER_BANK_PAYMENT_ASSET_NOT_ACTIVE'; end if;
 
+  v_within_expiry := v_instruction.instruction_status <> 'EXPIRED' and v_instruction.expires_at > now();
   update public.broker_mission_bank_payment_instructions set
-    instruction_status='PAID',verification_reference=trim(p_verification_reference),
+    instruction_status=case when v_within_expiry then 'PAID' else 'REVIEW_REQUIRED' end,
+    verification_reference=trim(p_verification_reference),
     verified_by_auth_user_id=p_verified_by_auth_user_id,verified_at=now(),updated_at=now()
   where id=p_instruction_id;
-  update public.broker_mission_payment_claims set claim_status='PAID',updated_at=now()
+  update public.broker_mission_payment_claims set
+    claim_status=case when v_within_expiry then 'PAID' else 'EXPIRED' end,updated_at=now()
     where id=v_instruction.payment_claim_id;
 
   insert into public.broker_financial_events
     (broker_id,mission_id,asset_id,event_type,event_status,amount,currency_code,
      idempotency_key,verified_at,event_metadata)
   values
-    (v_instruction.broker_id,v_instruction.mission_id,v_asset_id,'COLLECTION_CONFIRMED','CONFIRMED',
+    (v_instruction.broker_id,v_instruction.mission_id,v_asset_id,'COLLECTION_CONFIRMED',
+     case when v_within_expiry then 'CONFIRMED' else 'REVIEW_REQUIRED' end,
      v_instruction.expected_amount,v_instruction.currency_code,
      'broker-bank-collection-confirmed:'||v_instruction.id::text,now(),
      jsonb_build_object('bank_payment_instruction_id',v_instruction.id,'payment_reference',v_instruction.payment_reference,
-       'verification_reference',trim(p_verification_reference),'verified_by_auth_user_id',p_verified_by_auth_user_id))
+       'verification_reference',trim(p_verification_reference),'verified_by_auth_user_id',p_verified_by_auth_user_id,
+       'within_instruction_expiry',v_within_expiry))
   on conflict (idempotency_key) do nothing;
 
-  if v_quote.markup_amount > 0 then
+  if v_quote.markup_amount > 0 and v_within_expiry then
     insert into public.broker_financial_events
       (broker_id,mission_id,asset_id,event_type,event_status,amount,currency_code,
        idempotency_key,verified_at,event_metadata)
@@ -665,7 +671,7 @@ begin
     on conflict (idempotency_key) do nothing;
   end if;
 
-  return jsonb_build_object('instruction_id',v_instruction.id,'status','PAID','verification_reference',trim(p_verification_reference));
+  return jsonb_build_object('instruction_id',v_instruction.id,'status',case when v_within_expiry then 'PAID' else 'REVIEW_REQUIRED' end,'verification_reference',trim(p_verification_reference));
 end;
 $broker_bank_payment_confirm$;
 
