@@ -207,7 +207,6 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
           logoUrl: customLogoUrl
         });
       }
-      setShowPreviewModal(true);
     } catch (error) {
       setPricingError(error instanceof Error ? error.message : "Could not record this broker price.");
     } finally {
@@ -582,6 +581,17 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
             </div>
             </>
           )}
+          {pricingSnapshotId && (
+            <div className="pt-2 space-y-2">
+              <button type="button" onClick={() => setShowPreviewModal(true)}
+                disabled={!bankPaymentInstruction && !(paymentInstruction?.payment_address && paymentInstruction.instruction_status === "ACTIVE")}
+                className="w-full py-3.5 rounded-xl bg-[#1877F2] text-white font-lexend text-xs font-semibold tracking-wide disabled:opacity-40 disabled:cursor-not-allowed">
+                Preview / Print Customer Proposal
+              </button>
+              {!bankPaymentInstruction && !(paymentInstruction?.payment_address && paymentInstruction.instruction_status === "ACTIVE") &&
+                <p className="font-lexend text-[10px] text-slate-500 text-center">Issue and verify one mission-specific bank or stablecoin payment instruction before printing the customer proposal.</p>}
+            </div>
+          )}
           {pricingError && <p className="text-[11px] leading-5 text-red-700 font-lexend">{pricingError}</p>}
           {pricingSnapshotId && <p className="text-[10px] text-emerald-700 font-lexend">Price recorded · {pricingSnapshotId}</p>}
           <div className="pt-4 flex gap-3">
@@ -591,7 +601,7 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
               className="flex-1 py-3.5 rounded-xl bg-purple-600 hover:bg-purple-600/90 text-gray-900 font-space lowercase text-xs font-bold tracking-wider lowercase transition-all shadow-[0_0_20px_rgba(24,119,242,0.4)] flex items-center justify-center gap-2 active:scale-95"
             >
               <FileText className="w-4 h-4" />
-              <span>{savingPricing ? "Recording verified price…" : "Generate Customer PDF"}</span>
+              <span>{savingPricing ? "Recording verified price…" : "Record mission pricing"}</span>
             </button>
 
             <button
