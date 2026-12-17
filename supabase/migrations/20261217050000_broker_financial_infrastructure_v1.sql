@@ -190,6 +190,36 @@ create table if not exists public.broker_pricing_snapshots (
 create index if not exists broker_pricing_snapshots_mission_idx
   on public.broker_pricing_snapshots (broker_id, mission_id, created_at desc);
 
+
+create table if not exists public.broker_mission_payment_instructions (
+  id uuid primary key default gen_random_uuid(),
+  broker_id uuid not null references public.brokers(id) on delete restrict,
+  mission_id text not null references public.missions(id) on delete restrict,
+  pricing_snapshot_id uuid not null references public.broker_pricing_snapshots(id) on delete restrict,
+  provider_id uuid not null references public.financial_providers(id) on delete restrict,
+  financial_account_id uuid references public.broker_financial_accounts(id) on delete restrict,
+  asset_id uuid not null references public.financial_assets(id) on delete restrict,
+  network_id uuid not null references public.financial_networks(id) on delete restrict,
+  country_code char(2) not null,
+  provider_customer_reference text not null,
+  provider_address_reference text not null,
+  payment_address text not null,
+  destination_tag text,
+  expected_amount numeric(24,8) not null check (expected_amount > 0),
+  expected_currency_code text not null,
+  instruction_status text not null default 'ACTIVE'
+    check (instruction_status in ('PROVISIONING','ACTIVE','PAYMENT_PENDING','PAID','EXPIRED','CANCELLED','REVIEW_REQUIRED')),
+  idempotency_key text not null unique,
+  expires_at timestamptz not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (provider_id, provider_address_reference)
+);
+create index if not exists broker_mission_payment_instructions_owner_idx
+  on public.broker_mission_payment_instructions (broker_id, mission_id, created_at desc);
+create index if not exists broker_mission_payment_instructions_address_idx
+  on public.broker_mission_payment_instructions (provider_address_reference);
+
 create table if not exists public.broker_financial_events (
   id uuid primary key default gen_random_uuid(),
   broker_id uuid not null references public.brokers(id) on delete restrict,
@@ -267,17 +297,18 @@ alter table public.broker_collection_destinations enable row level security;
 alter table public.broker_payment_rail_rules enable row level security;
 alter table public.broker_pricing_snapshots enable row level security;
 alter table public.broker_financial_events enable row level security;
+alter table public.broker_mission_payment_instructions enable row level security;
 alter table public.broker_withdrawal_requests enable row level security;
 
 revoke all on public.broker_financial_profiles, public.broker_financial_accounts,
   public.broker_financial_account_provisioning_requests, public.broker_collection_destinations,
   public.broker_payment_rail_rules, public.broker_pricing_snapshots,
-  public.broker_financial_events, public.broker_withdrawal_requests
+  public.broker_financial_events, public.broker_mission_payment_instructions, public.broker_withdrawal_requests
 from anon, authenticated;
 grant all on public.broker_financial_profiles, public.broker_financial_accounts,
   public.broker_financial_account_provisioning_requests, public.broker_collection_destinations,
   public.broker_payment_rail_rules, public.broker_pricing_snapshots,
-  public.broker_financial_events, public.broker_withdrawal_requests
+  public.broker_financial_events, public.broker_mission_payment_instructions, public.broker_withdrawal_requests
 to service_role;
 
 -- Register Quidax as the primary digital-asset provider, but keep it non-operational
