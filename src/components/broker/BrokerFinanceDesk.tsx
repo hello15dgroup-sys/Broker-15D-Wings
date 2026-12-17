@@ -13,6 +13,7 @@ type FinanceEvent = {
   provider_transaction_reference?: string | null; blockchain_transaction_hash?: string | null; created_at: string;
 };
 type FinanceData = {
+  profile: null | { legal_entity_type: string; legal_name: string; country_code: string; kyc_status: string; aml_status: string; verified_at?: string | null };
   accounts: Array<{ id: string; account_kind: string; currency_code: string; account_status: string; wallet_address?: string | null; bank_name?: string | null; account_number_masked?: string | null; created_at: string }>;
   collection_destinations: Destination[];
   payout_destinations: Destination[];
@@ -38,6 +39,9 @@ export default function BrokerFinanceDesk({ brokerId }: { brokerId: string }) {
   const [accountName, setAccountName] = useState("");
   const [accountNumber, setAccountNumber] = useState("");
   const [currency, setCurrency] = useState("NGN");
+  const [countryCode, setCountryCode] = useState("NG");
+  const [legalName, setLegalName] = useState("");
+  const [entityType, setEntityType] = useState<"INDIVIDUAL" | "ORGANIZATION">("INDIVIDUAL");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -52,6 +56,11 @@ export default function BrokerFinanceDesk({ brokerId }: { brokerId: string }) {
       const payload = await response.json().catch(() => ({}));
       if (!response.ok || !payload.success) throw new Error(payload.message || payload.error || "Broker financial information is unavailable.");
       setData(payload.data as FinanceData);
+      if (payload.data?.profile) {
+        setCountryCode(payload.data.profile.country_code || "NG");
+        setLegalName(payload.data.profile.legal_name || "");
+        setEntityType(payload.data.profile.legal_entity_type === "ORGANIZATION" ? "ORGANIZATION" : "INDIVIDUAL");
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load broker financial information.");
     } finally {
@@ -60,6 +69,32 @@ export default function BrokerFinanceDesk({ brokerId }: { brokerId: string }) {
   }, []);
 
   useEffect(() => { void load(); }, [load, brokerId]);
+
+
+  const submitFinancialProfile = async (event: FormEvent) => {
+    event.preventDefault();
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (!token) throw new Error("Your broker session has expired. Sign in again.");
+      const response = await fetch("/api/broker/finance/profile", {
+        method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ country_code: countryCode, legal_name: legalName, legal_entity_type: entityType }),
+        cache: "no-store",
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload.success) throw new Error(payload.message || payload.error || "Financial profile could not be submitted.");
+      setNotice(payload.message || "Financial profile submitted for compliance review.");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not submit financial profile.");
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const submitBankDestination = async (event: FormEvent) => {
     event.preventDefault();
@@ -128,6 +163,32 @@ export default function BrokerFinanceDesk({ brokerId }: { brokerId: string }) {
 
       {error && <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-lexend text-red-700">{error}</div>}
       {notice && <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-lexend text-emerald-800">{notice}</div>}
+
+
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-[#1877F2]/[0.08] flex items-center justify-center text-[#1877F2]"><ShieldCheck className="w-5 h-5" /></div>
+          <div><h3 className="font-lexend text-sm font-semibold text-slate-900">Financial identity & country</h3><p className="font-lexend text-[11px] text-slate-500 mt-0.5">Required before payment rails can be enabled</p></div>
+        </div>
+        <form onSubmit={submitFinancialProfile} className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <label className="font-lexend text-xs text-slate-600 sm:col-span-2">Legal account name
+            <input required value={legalName} onChange={e => setLegalName(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-900" placeholder="Registered individual or organisation name" />
+          </label>
+          <label className="font-lexend text-xs text-slate-600">Country code (ISO alpha-2)
+            <input required maxLength={2} value={countryCode} onChange={e => setCountryCode(e.target.value.toUpperCase())} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm uppercase text-slate-900" placeholder="NG" />
+          </label>
+          <label className="font-lexend text-xs text-slate-600">Account type
+            <select value={entityType} onChange={e => setEntityType(e.target.value as "INDIVIDUAL" | "ORGANIZATION")} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900">
+              <option value="INDIVIDUAL">Individual broker</option><option value="ORGANIZATION">Broker organisation</option>
+            </select>
+          </label>
+          <div className="sm:col-span-2 flex items-center justify-between gap-3">
+            <p className="font-lexend text-[10px] text-slate-500">Submitted country and legal identity remain in review until verified by 15D.</p>
+            <button type="submit" disabled={saving} className="rounded-xl bg-[#030507] text-white px-5 py-3 text-xs font-lexend disabled:opacity-50">{saving ? "Submitting…" : "Submit identity for review"}</button>
+          </div>
+          {data?.profile && <p className="sm:col-span-3 font-lexend text-[11px] text-slate-600">Status: {statusLabel(data.profile.kyc_status)} · AML: {statusLabel(data.profile.aml_status)} · Country: {data.profile.country_code}</p>}
+        </form>
+      </section>
 
       <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
         <div className="flex items-center gap-3">
