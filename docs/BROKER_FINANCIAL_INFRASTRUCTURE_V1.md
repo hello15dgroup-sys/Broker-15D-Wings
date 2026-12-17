@@ -40,7 +40,17 @@ The webhook callback URL is:
 
 Configure that HTTPS URL and the matching webhook signing secret in the Quidax merchant dashboard. The handler validates the `quidax-signature` HMAC, enforces a short timestamp window, maps the payment address to one mission instruction, re-queries the deposit, checks the exact quoted amount, and uses an idempotency key to prevent duplicate financial events.
 
-The integration uses Quidax's sub-account and payment-address APIs. A Quidax sub-account is created once per broker and a fresh deposit address is generated for each mission quote. The code does not assume that the Quidax sub-account custody model is equivalent to a broker-owned bank account; the custody model remains `UNKNOWN` pending the commercial and legal custody arrangement.
+The integration uses Quidax's sub-account and payment-address APIs. A Quidax sub-account is created once per broker and a fresh deposit address is generated for each mission quote. Quidax may return the address asynchronously; until the `wallet.address.generated` webhook arrives and is mapped to the mission, the instruction stays `PROVISIONING` and the broker UI explicitly says not to send funds. The Worker also checks the selected network against the sub-account wallet's live `networks` list before requesting an address. The code does not assume that the Quidax sub-account custody model is equivalent to a broker-owned bank account; the custody model remains `UNKNOWN` pending the commercial and legal custody arrangement.
+
+Official Quidax references used for the integration:
+- Sub-account creation: https://docs.quidax.io/reference/create-sub-accounts
+- Payment address creation: https://docs.quidax.io/reference/create-payment-address-for-a-cryptocurrency
+- Address generation guide and asynchronous `wallet.address.generated` event: https://docs.quidax.io/docs/how-to-generate-a-wallet-address
+- Deposit lookup for re-query: https://docs.quidax.io/reference/deposits-1
+- Deposit confirmation webhook payload: https://docs.quidax.io/docs/deposit-transaction-confirmation
+- Successful deposit webhook payload: https://docs.quidax.io/docs/deposit-successful
+- Webhook signature and delivery guidance: https://docs.quidax.io/docs/introduction
+- Webhook retries and merchant setup: https://docs.quidax.io/docs/setting-up-webhook
 
 ## Mandatory enablement gates
 
