@@ -17,7 +17,7 @@ type IntegrityAssessment = {
   ruleset_version?: string;
   state_version?: number;
   last_evaluated_at?: string | null;
-  assessment_dirty?: boolean;
+  assessment_dirty?: boolean | null;
 };
 
 const domains = [
@@ -91,6 +91,7 @@ export default function BrokerMissionIntegrityCard({ missionId }: { missionId: s
 
   const decision = assessment?.decision_code || assessment?.overall_status;
   const stale = assessment?.assessment_dirty === true;
+  const freshnessUnknown = Boolean(assessment) && assessment?.assessment_dirty == null;
 
   return (
     <section className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
@@ -126,7 +127,7 @@ export default function BrokerMissionIntegrityCard({ missionId }: { missionId: s
               <div><p className="font-sync text-[9px] tracking-[0.15em] text-slate-500">CURRENT DECISION</p><p className="font-lexend text-sm text-slate-700 mt-2">{assessment.decision_summary || "Assessment returned by the 15D Wings™ Mission Integrity Decision Engine."}</p></div>
               <span className={`inline-flex shrink-0 items-center px-3 py-2 rounded-full border text-xs font-lexend font-semibold ${decisionTone(decision)}`}>{statusText(decision)}</span>
             </div>
-            {stale && <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 flex items-start gap-2"><ShieldAlert className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" /><p className="font-lexend text-xs text-amber-900 leading-5">Mission evidence has changed. This assessment is marked for refresh; do not rely on the previous decision until it is recalculated.</p></div>}
+            {(stale || freshnessUnknown) && <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 flex items-start gap-2"><ShieldAlert className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" /><p className="font-lexend text-xs text-amber-900 leading-5">{stale ? "Mission evidence has changed. This assessment is marked for refresh; do not rely on the previous decision until it is recalculated." : "Assessment freshness is not confirmed by the current service response. Treat this status as informational until a fresh assessment is confirmed."}</p></div>}
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 border-t border-slate-100">
             {domains.map((domain) => {
