@@ -855,6 +855,7 @@ export async function handleBrokerFinanceAPI(request: Request, env: FinanceEnv, 
     if (pathname === "/api/broker/finance/eligible-stablecoin-routes" && request.method === "GET") {
       const ctx = await resolveBroker(request, env);
       if ("error" in ctx) return ctx.error;
+      if (!ctx.canManageFinance) return json(403, { success: false, error: "BROKER_FINANCE_ADMIN_REQUIRED" }, origin);
       const { data: profile, error: profileError } = await ctx.admin.from("broker_financial_profiles")
         .select("country_code,kyc_status,aml_status").eq("broker_id", ctx.brokerId).maybeSingle();
       if (profileError) throw profileError;
