@@ -6,6 +6,7 @@ interface FinanceEnv {
   BROKER_PORTAL_ORIGINS?: string;
   QUIDAX_API_SECRET?: string;
   QUIDAX_WEBHOOK_SECRET?: string;
+  BROKER_FINANCE_ENCRYPTION_KEY?: string;
 }
 
 const json = (status: number, body: Record<string, unknown>, origin?: string) =>
@@ -360,6 +361,75 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
   return json(200, { success: true, duplicate: insertError?.code === "23505", confirmed, exact_amount_match: exactAmount, instruction_status: finalInstructionStatus, posted_to_ledger: false });
 }
 
+async function encryptFinancialDetails(secret: string, value: Record<string, string>): Promise<string> {
+  const rawKey = Uint8Array.from(atob(secret), (char) => char.charCodeAt(0));
+  if (rawKey.length !== 32) throw new Error("BROKER_FINANCE_ENCRYPTION_KEY_MUST_BE_32_BYTES_BASE64");
+  const key = await crypto.subtle.importKey("raw", rawKey, { name: "AES-GCM" }, false, ["encrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const plaintext = new TextEncoder().encode(JSON.stringify(value));
+  const encrypted = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plaintext));
+  const combined = new Uint8Array(iv.length + encrypted.length);
+  combined.set(iv, 0);
+  combined.set(encrypted, iv.length);
+  return "\\\\x" + Array.from(combined).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function handleBankDestination(request: Request, env: FinanceEnv, origin: string) {
+  if (!env.BROKER_FINANCE_ENCRYPTION_KEY) {
+    return json(503, { success: false, error: "BROKER_FINANCE_ENCRYPTION_NOT_CONFIGURED" }, origin);
+  }
+  const ctx = await resolveBroker(request, env);
+  if ("error" in ctx) return ctx.error;
+  if (!ctx.canManageFinance) return json(403, { success: false, error: "BROKER_FINANCE_ADMIN_REQUIRED" }, origin);
+  const body = await request.json().catch(() => ({})) as Record<string, unknown>;
+  const scope = safeText(body.scope, 16).toUpperCase();
+  const bankName = safeText(body.bank_name, 120);
+  const bankCode = safeText(body.bank_code, 40);
+  const accountName = safeText(body.account_name, 160);
+  const accountNumber = safeText(body.account_number, 32).replace(/\\s/g, "");
+  const currency = safeText(body.currency_code, 12).toUpperCase();
+  if (!["COLLECTION", "PAYOUT"].includes(scope) || !bankName || !bankCode || !accountName ||
+      !/^\\d{6,20}$/.test(accountNumber) || !/^[A-Z]{3}$/.test(currency)) {
+    return json(400, { success: false, error: "INVALID_BANK_DESTINATION_DETAILS" }, origin);
+  }
+
+  const { data: profile, error: profileError } = await ctx.admin.from("broker_financial_profiles")
+    .select("country_code,kyc_status,aml_status").eq("broker_id", ctx.brokerId).maybeSingle();
+  if (profileError) throw profileError;
+  if (!profile?.country_code || profile.kyc_status !== "VERIFIED" || profile.aml_status !== "CLEAR") {
+    return json(403, { success: false, error: "BROKER_KYC_COUNTRY_NOT_VERIFIED" }, origin);
+  }
+  const country = String(profile.country_code).toUpperCase();
+  const { data: asset, error: assetError } = await ctx.admin.from("financial_assets")
+    .select("id,asset_class,asset_status").eq("asset_code", currency).maybeSingle();
+  if (assetError) throw assetError;
+  if (!asset || asset.asset_class !== "FIAT" || asset.asset_status !== "ACTIVE") {
+    return json(422, { success: false, error: "FIAT_CURRENCY_NOT_SUPPORTED" }, origin);
+  }
+
+  const ciphertext = await encryptFinancialDetails(env.BROKER_FINANCE_ENCRYPTION_KEY, {
+    bank_name: bankName, bank_code: bankCode, account_name: accountName,
+    account_number: accountNumber, currency_code: currency, country_code: country,
+  });
+  const row = {
+    broker_id: ctx.brokerId, destination_type: "BANK_ACCOUNT", country_code: country,
+    currency_code: currency, asset_id: asset.id, details_ciphertext: ciphertext,
+    display_name: accountName, bank_name: bankName,
+    masked_identifier: `••••${accountNumber.slice(-4)}`, verification_status: "PENDING", is_default: false,
+  };
+  const table = scope === "COLLECTION" ? "broker_collection_destinations" : "broker_payout_destinations";
+  const { data: destination, error: insertError } = await ctx.admin.from(table)
+    .insert(row).select("id,destination_type,country_code,currency_code,display_name,bank_name,masked_identifier,verification_status,created_at").single();
+  if (insertError) throw insertError;
+  await ctx.admin.from("broker_access_audit").insert({
+    broker_id: ctx.brokerId, actor_auth_user_id: ctx.user.id, subject_auth_user_id: ctx.user.id,
+    team_member_id: ctx.teamMemberId,
+    event_type: scope === "COLLECTION" ? "BROKER_COLLECTION_BANK_DESTINATION_SUBMITTED" : "BROKER_PAYOUT_BANK_DESTINATION_SUBMITTED",
+    event_details: { destination_id: destination.id, country_code: country, currency_code: currency, masked_identifier: row.masked_identifier },
+  });
+  return json(201, { success: true, data: destination }, origin);
+}
+
 async function handlePricingSnapshot(request: Request, env: FinanceEnv, origin: string) {
   const ctx = await resolveBroker(request, env);
   if ("error" in ctx) return ctx.error;
@@ -441,7 +511,7 @@ export async function handleBrokerFinanceAPI(request: Request, env: FinanceEnv, 
             .eq("asset_id", rule.asset_id).eq("network_id", rule.network_id).maybeSingle(),
           ctx.admin.from("financial_provider_capabilities").select("capability_code,capability_status")
             .eq("provider_id", rule.provider_id).in("capability_code", ["CREATE_CUSTOMER","PROVISION_DEPOSIT_ADDRESS","PROCESS_STABLECOIN_DEPOSIT"])
-            .eq("capability_status", "ENABLED").eq("jurisdiction_code", String(profile.country_code).toUpperCase()),
+            .eq("capability_status", "ENABLED").in("jurisdiction_code", ["GLOBAL", String(profile.country_code).toUpperCase()]),
         ]);
         const enabledCaps = new Set((caps || []).map((x: any) => x.capability_code));
         if (!asset || !["USDT","USDC"].includes(asset.asset_code) || asset.asset_status !== "ACTIVE" ||
@@ -453,6 +523,9 @@ export async function handleBrokerFinanceAPI(request: Request, env: FinanceEnv, 
         routes.push({ currency: asset.asset_code, asset_name: asset.display_name, network: network.network_code, provider: provider.display_name });
       }
       return json(200, { success: true, data: routes, country_code: profile.country_code }, origin);
+    }
+    if (pathname === "/api/broker/finance/bank-destination" && request.method === "POST") {
+      return await handleBankDestination(request, env, origin);
     }
     if (pathname === "/api/broker/finance/pricing-snapshot" && request.method === "POST") {
       return await handlePricingSnapshot(request, env, origin);
