@@ -413,6 +413,8 @@ async function startServer() {
         brokerId = principal.id;
       }
 
+      if (!brokerId) return respond(403, { success: false, error: 'BROKER_IDENTITY_NOT_FOUND' });
+
       const { data: activeBroker, error: activeBrokerError } = await supabaseAdmin
         .from('brokers').select('id,platform_access_status')
         .eq('id', brokerId).maybeSingle();
