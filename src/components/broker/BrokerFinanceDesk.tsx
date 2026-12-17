@@ -10,7 +10,7 @@ type Destination = {
 type FinanceEvent = {
   id: string; mission_id?: string | null; event_type: string; event_status: string;
   amount: number; fee_amount: number; currency_code: string;
-  provider_transaction_reference?: string | null; blockchain_transaction_hash?: string | null; created_at: string;
+  provider_transaction_reference?: string | null; provider_event_reference?: string | null; blockchain_transaction_hash?: string | null; created_at: string;
 };
 type FinanceData = {
   profile: null | { legal_entity_type: string; legal_name: string; country_code: string; kyc_status: string; aml_status: string; verified_at?: string | null };
@@ -274,6 +274,7 @@ export default function BrokerFinanceDesk({ brokerId }: { brokerId: string }) {
             <p className="font-lexend text-[11px] text-slate-600 mt-1">{amount(event.amount, event.currency_code)} · {new Date(event.created_at).toLocaleString()}</p>
             {event.blockchain_transaction_hash && <p className="font-mono text-[10px] text-slate-500 break-all mt-1">TX: {event.blockchain_transaction_hash}</p>}
             {event.provider_transaction_reference && <p className="font-mono text-[10px] text-slate-500 mt-1">Provider ref: {event.provider_transaction_reference}</p>}
+            {event.provider_event_reference && <p className="font-mono text-[10px] text-slate-500 mt-1">Event ref: {event.provider_event_reference}</p>}
           </div>)}
         </div> : <p className="font-lexend text-xs text-slate-500 mt-3">No provider or reconciliation events recorded.</p>}
       </section>
