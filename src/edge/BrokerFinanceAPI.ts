@@ -652,7 +652,7 @@ async function handleMissionBankInstruction(request: Request, env: FinanceEnv, o
   if (!env.BROKER_FINANCE_ENCRYPTION_KEY) return json(503, { success: false, error: "BROKER_FINANCE_ENCRYPTION_NOT_CONFIGURED" }, origin);
   const ctx = await resolveBroker(request, env);
   if ("error" in ctx) return ctx.error;
-  if (!ctx.canCreateMissions) return json(403, { success: false, error: "BROKER_MISSION_PRICING_NOT_AUTHORIZED" }, origin);
+  if (!ctx.canManageFinance) return json(403, { success: false, error: "BROKER_FINANCE_ADMIN_REQUIRED" }, origin);
   const body = await request.json().catch(() => ({})) as Record<string, unknown>;
   const missionId = safeText(body.mission_id, 64);
   const pricingSnapshotId = safeText(body.pricing_snapshot_id, 64);
