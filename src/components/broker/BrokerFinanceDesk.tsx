@@ -17,6 +17,7 @@ type FinanceData = {
   accounts: Array<{ id: string; account_kind: string; currency_code: string; account_status: string; wallet_address?: string | null; bank_name?: string | null; account_number_masked?: string | null; created_at: string }>;
   collection_destinations: Destination[];
   payout_destinations: Destination[];
+  wallet_balances: Array<{ currency_code: string; account_code: string; account_name: string; balance: number }>;
   commissions: Array<{ id: string; mission_id: string; earned_commission_amount: number; currency: string; settlement_status: string; created_at?: string }>;
   withdrawals: Array<{ id: string; amount: number; currency_code: string; destination_currency_code: string; withdrawal_status: string; created_at: string }>;
   events: FinanceEvent[];
@@ -244,6 +245,12 @@ export default function BrokerFinanceDesk({ brokerId }: { brokerId: string }) {
       <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
         <div className="flex items-center gap-2"><ArrowDownToLine className="w-5 h-5 text-slate-700" /><h3 className="font-lexend text-sm font-semibold text-slate-900">Broker earnings & withdrawals</h3></div>
         <p className="font-lexend text-[11px] text-slate-500 mt-2">Commission entries are shown as recorded. Withdrawals remain disabled until balance reservation, beneficiary verification, provider payout and independent settlement reconciliation are live.</p>
+        {data?.wallet_balances?.length ? <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {data.wallet_balances.map(item => <div key={item.account_code + item.currency_code} className="rounded-xl bg-slate-50 border border-slate-100 p-3">
+            <p className="font-lexend text-[10px] uppercase tracking-wider text-slate-500">{statusLabel(item.account_code)}</p>
+            <p className="font-lexend text-base font-semibold text-slate-900 mt-2">{amount(item.balance, item.currency_code)}</p>
+          </div>)}
+        </div> : <p className="font-lexend text-xs text-slate-500 mt-4">No posted broker wallet ledger balances yet. Pending commission records are not available for withdrawal.</p>}
         {data?.commissions?.length ? <div className="mt-4 space-y-2">
           {data.commissions.map(item => <div key={item.id} className="flex justify-between gap-3 border-b border-slate-100 pb-2 last:border-0">
             <div><p className="font-lexend text-xs text-slate-800">{item.mission_id}</p><p className="font-lexend text-[10px] text-slate-500 mt-1">{statusLabel(item.settlement_status)}</p></div>
