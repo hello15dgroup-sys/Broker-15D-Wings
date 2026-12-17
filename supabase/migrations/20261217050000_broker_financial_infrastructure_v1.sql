@@ -198,6 +198,7 @@ create table if not exists public.broker_mission_bank_payment_instructions (
   pricing_snapshot_id uuid not null references public.broker_pricing_snapshots(id) on delete restrict,
   collection_destination_id uuid not null references public.broker_collection_destinations(id) on delete restrict,
   payment_reference text not null unique,
+  idempotency_key text not null unique,
   expected_amount numeric(24,8) not null check (expected_amount > 0),
   currency_code text not null,
   instruction_status text not null default 'ACTIVE'
