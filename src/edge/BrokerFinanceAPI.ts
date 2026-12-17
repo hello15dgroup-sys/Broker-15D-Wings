@@ -367,7 +367,7 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
       return json(400, { success: false, error: "INCOMPLETE_WALLET_ADDRESS_EVENT" });
     }
     const { data: instruction, error: addressLookupError } = await admin.from("broker_mission_payment_instructions")
-      .select("id,broker_id,mission_id,financial_account_id,provider_id,asset_id,network_id,expected_currency_code,instruction_status")
+      .select("id,broker_id,mission_id,financial_account_id,provider_id,asset_id,network_id,expected_currency_code,instruction_status,expires_at")
       .eq("provider_customer_reference", addressUserId).eq("provider_address_reference", addressReference)
       .eq("expected_currency_code", addressCurrency).maybeSingle();
     if (addressLookupError) throw addressLookupError;
@@ -378,6 +378,17 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
       return pendingBroker
         ? json(503, { success: false, error: "MISSION_ADDRESS_RECORD_NOT_READY" })
         : json(200, { success: true, ignored: true, reason: "UNMAPPED_QUIDAX_ADDRESS" });
+    }
+    if (instruction.instruction_status === "EXPIRED" || Date.parse(instruction.expires_at) <= Date.now()) {
+      await admin.from("broker_mission_payment_instructions").update({ instruction_status: "EXPIRED", updated_at: new Date().toISOString() }).eq("id", instruction.id);
+      await admin.from("broker_financial_events").insert({
+        broker_id: instruction.broker_id, mission_id: instruction.mission_id, provider_id: instruction.provider_id,
+        provider_account_id: instruction.financial_account_id, asset_id: instruction.asset_id, network_id: instruction.network_id,
+        event_type: "RECONCILIATION_EXCEPTION", event_status: "REVIEW_REQUIRED", amount: 0, currency_code: addressCurrency,
+        provider_event_reference: addressReference, idempotency_key: `quidax:late-address-generated:${addressReference}`,
+        event_metadata: { event: eventName, reason: "ADDRESS_GENERATED_AFTER_INSTRUCTION_EXPIRY" },
+      });
+      return json(200, { success: true, expired: true });
     }
     const { data: network } = await admin.from("financial_networks").select("network_code").eq("id", instruction.network_id).maybeSingle();
     if (!network || String(network.network_code).toLowerCase() !== generatedNetwork) {
@@ -418,7 +429,7 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
   const paymentAddressId = safeText(data?.payment_address?.id, 120);
   if (!paymentAddressId) return json(200, { success: true, ignored: true, reason: "DEPOSIT_ADDRESS_REFERENCE_MISSING" });
   const { data: instruction, error: instructionError } = await admin.from("broker_mission_payment_instructions")
-    .select("id,broker_id,mission_id,pricing_snapshot_id,financial_account_id,asset_id,network_id,provider_id,expected_amount,expected_currency_code,instruction_status")
+    .select("id,broker_id,mission_id,pricing_snapshot_id,financial_account_id,asset_id,network_id,provider_id,expected_amount,expected_currency_code,instruction_status,expires_at")
     .eq("provider_customer_reference", quidaxUserId).eq("provider_address_reference", paymentAddressId)
     .eq("expected_currency_code", currency).maybeSingle();
   if (instructionError) throw instructionError;
@@ -452,14 +463,15 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
   const receivedUnits = decimalUnits(verifiedAmount, decimals);
   const expectedUnits = decimalUnits(instruction.expected_amount, decimals);
   const exactAmount = receivedUnits !== null && expectedUnits !== null && receivedUnits === expectedUnits;
-  const finalInstructionStatus = confirmed ? (exactAmount ? "PAID" : "REVIEW_REQUIRED") : "PAYMENT_PENDING";
+  const withinExpiry = instruction.instruction_status !== "EXPIRED" && Date.parse(instruction.expires_at) > Date.now();
+  const finalInstructionStatus = confirmed ? (exactAmount && withinExpiry ? "PAID" : "REVIEW_REQUIRED") : "PAYMENT_PENDING";
   if (instruction.instruction_status !== "PAID") {
     await admin.from("broker_mission_payment_instructions").update({
       instruction_status: finalInstructionStatus, updated_at: new Date().toISOString(),
     }).eq("id", instruction.id).neq("instruction_status", "PAID");
   }
 
-  if (confirmed && exactAmount) {
+  if (confirmed && exactAmount && withinExpiry) {
     const { data: quote } = await admin.from("broker_pricing_snapshots")
       .select("id,markup_amount,platform_fee,base_cost,client_total,currency_code")
       .eq("id", instruction.pricing_snapshot_id).maybeSingle();
@@ -484,14 +496,14 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
     broker_id: instruction.broker_id, mission_id: instruction.mission_id, provider_id: provider.id,
     provider_account_id: instruction.financial_account_id, asset_id: instruction.asset_id, network_id: instruction.network_id,
     event_type: confirmed ? "COLLECTION_CONFIRMED" : "COLLECTION_PENDING",
-    event_status: confirmed ? (exactAmount ? "CONFIRMED" : "REVIEW_REQUIRED") : "PENDING",
+    event_status: confirmed ? (exactAmount && withinExpiry ? "CONFIRMED" : "REVIEW_REQUIRED") : "PENDING",
     amount: Number(verifiedAmount || 0), fee_amount: Number(data.fee || 0), currency_code: currency,
     provider_transaction_reference: null, provider_event_reference: `${depositId}:${eventName}:${verifiedStatus || "unknown"}`, blockchain_transaction_hash: data.txid || null,
     idempotency_key: idem, occurred_at: data.created_at || null, verified_at: confirmed ? new Date().toISOString() : null,
-    event_metadata: { event: eventName, provider_status: verifiedStatus, expected_amount: instruction.expected_amount, exact_amount_match: exactAmount, confirmations: data.payment_transaction?.confirmations || null, required_confirmations: data.payment_transaction?.required_confirmations || null },
+    event_metadata: { event: eventName, provider_status: verifiedStatus, expected_amount: instruction.expected_amount, exact_amount_match: exactAmount, within_expiry: withinExpiry, confirmations: data.payment_transaction?.confirmations || null, required_confirmations: data.payment_transaction?.required_confirmations || null },
   });
   if (insertError && insertError.code !== "23505") throw insertError;
-  return json(200, { success: true, duplicate: insertError?.code === "23505", confirmed, exact_amount_match: exactAmount, instruction_status: finalInstructionStatus, posted_to_ledger: false });
+  return json(200, { success: true, duplicate: insertError?.code === "23505", confirmed, exact_amount_match: exactAmount, within_expiry: withinExpiry, instruction_status: finalInstructionStatus, posted_to_ledger: false });
 }
 
 async function handleFinancialProfile(request: Request, env: FinanceEnv, origin: string) {
