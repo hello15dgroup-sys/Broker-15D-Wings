@@ -247,6 +247,228 @@ async function startServer() {
   });
 
 
+  // Broker Finance Desk: resolve the authenticated broker identity server-side.
+  // Never accept a broker_id from the browser for financial record access.
+  app.get('/api/broker/financial/summary', async (req, res) => {
+    const respond = (status: number, payload: Record<string, unknown>) =>
+      res.status(status).set('Cache-Control', 'no-store').json(payload);
+    if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
+      return respond(503, { success: false, error: 'BROKER_FINANCE_SERVICE_NOT_CONFIGURED', message: 'Broker financial access is temporarily unavailable.' });
+    }
+    const bearer = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+    if (!bearer) return respond(401, { success: false, error: 'BROKER_AUTH_REQUIRED' });
+
+    try {
+      const { data: authResult, error: authError } = await supabaseAdmin.auth.getUser(bearer);
+      const user = authResult?.user;
+      if (authError || !user?.id || !user.email_confirmed_at) {
+        return respond(401, { success: false, error: 'BROKER_AUTH_INVALID_OR_UNVERIFIED' });
+      }
+
+      let brokerId: string | null = null;
+      let teamMemberId: string | null = null;
+      const { data: members, error: memberError } = await supabaseAdmin
+        .from('broker_team_members')
+        .select('id,broker_id,is_active,member_status,team_admin,password_set_at')
+        .eq('auth_user_id', user.id)
+        .limit(2);
+      if (memberError) throw memberError;
+      if (members && members.length > 1) {
+        return respond(403, { success: false, error: 'BROKER_MEMBERSHIP_SELECTION_REQUIRED' });
+      }
+
+      if (members?.length === 1) {
+        const member = members[0];
+        if (!member.is_active || member.member_status !== 'ACTIVE' || !member.password_set_at) {
+          return respond(403, { success: false, error: 'BROKER_TEAM_MEMBERSHIP_INACTIVE' });
+        }
+        if (member.team_admin !== true) {
+          return respond(403, { success: false, error: 'BROKER_FINANCE_ADMIN_REQUIRED', message: 'Only the broker organisation owner or an authorised organisation administrator can view organisation financial records.' });
+        }
+        brokerId = member.broker_id;
+        teamMemberId = member.id;
+      } else {
+        const { data: principal, error: principalError } = await supabaseAdmin
+          .from('brokers')
+          .select('id,platform_access_status')
+          .eq('auth_user_id', user.id)
+          .maybeSingle();
+        if (principalError) throw principalError;
+        if (!principal || principal.platform_access_status !== 'ACTIVE') {
+          return respond(403, { success: false, error: 'BROKER_IDENTITY_NOT_ACTIVE' });
+        }
+        brokerId = principal.id;
+      }
+
+      if (!brokerId) return respond(403, { success: false, error: 'BROKER_IDENTITY_NOT_FOUND' });
+
+      const { data: activeBroker, error: activeBrokerError } = await supabaseAdmin
+        .from('brokers').select('id,platform_access_status')
+        .eq('id', brokerId).maybeSingle();
+      if (activeBrokerError) throw activeBrokerError;
+      if (!activeBroker || activeBroker.platform_access_status !== 'ACTIVE') {
+        return respond(403, { success: false, error: 'BROKER_ACCOUNT_SUSPENDED' });
+      }
+
+      const { data: rows, error: ledgerError } = await supabaseAdmin
+        .from('broker_commission_ledger')
+        .select('id,mission_id,earned_commission_amount,currency,settlement_status,settled_at,created_at')
+        .eq('broker_id', brokerId)
+        .order('created_at', { ascending: false })
+        .limit(100);
+      if (ledgerError) throw ledgerError;
+
+      const grouped = new Map<string, { currency: string; status: string; amount: number; count: number }>();
+      for (const row of rows || []) {
+        const currency = String(row.currency || 'USD').toUpperCase();
+        const status = String(row.settlement_status || 'UNKNOWN').toUpperCase();
+        const key = currency + ':' + status;
+        const item = grouped.get(key) || { currency, status, amount: 0, count: 0 };
+        item.amount += Number(row.earned_commission_amount || 0);
+        item.count += 1;
+        grouped.set(key, item);
+      }
+
+      const { error: auditError } = await supabaseAdmin.from('broker_access_audit').insert({
+        broker_id: brokerId,
+        actor_auth_user_id: user.id,
+        subject_auth_user_id: user.id,
+        team_member_id: teamMemberId,
+        event_type: 'BROKER_FINANCIAL_DESK_VIEWED',
+        event_details: { returned_commission_records: (rows || []).length }
+      });
+      if (auditError) throw auditError;
+
+      return respond(200, {
+        success: true,
+        data: {
+          commissions: (rows || []).map(row => ({
+            id: row.id,
+            mission_id: row.mission_id,
+            earned_commission_amount: Number(row.earned_commission_amount || 0),
+            currency: String(row.currency || 'USD').toUpperCase(),
+            settlement_status: String(row.settlement_status || 'UNKNOWN').toUpperCase(),
+            settled_at: row.settled_at,
+            created_at: row.created_at
+          })),
+          totals: Array.from(grouped.values()),
+          collection_account: null,
+          withdrawals: {
+            enabled: false,
+            message: 'Broker withdrawal requests are not enabled yet. Verified payout destinations, available-balance reservation, FX quote locking and provider settlement confirmation must be connected before withdrawals can be submitted.'
+          }
+        }
+      });
+    } catch (error: any) {
+      console.error('[Broker Finance Desk] Summary lookup failed:', error?.message || error);
+      return respond(503, { success: false, error: 'BROKER_FINANCIAL_SUMMARY_UNAVAILABLE', message: 'Broker financial information could not be loaded. Please try again.' });
+    }
+  });
+
+  // Broker-facing Mission Integrity view. The mission is resolved against the authenticated
+  // broker organisation; the browser cannot choose another broker's mission or assessment.
+  app.get('/api/broker/missions/:missionId/integrity', async (req, res) => {
+    const respond = (status: number, payload: Record<string, unknown>) =>
+      res.status(status).set('Cache-Control', 'no-store').json(payload);
+    if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
+      return respond(503, { success: false, error: 'BROKER_INTEGRITY_SERVICE_NOT_CONFIGURED' });
+    }
+    const bearer = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+    if (!bearer) return respond(401, { success: false, error: 'BROKER_AUTH_REQUIRED' });
+    const missionId = String(req.params.missionId || '').trim();
+    if (!missionId || missionId.length > 128) return respond(400, { success: false, error: 'MISSION_ID_INVALID' });
+
+    try {
+      const { data: authResult, error: authError } = await supabaseAdmin.auth.getUser(bearer);
+      const user = authResult?.user;
+      if (authError || !user?.id || !user.email_confirmed_at) {
+        return respond(401, { success: false, error: 'BROKER_AUTH_INVALID_OR_UNVERIFIED' });
+      }
+
+      let brokerId: string | null = null;
+      let teamMemberId: string | null = null;
+      const { data: members, error: memberError } = await supabaseAdmin
+        .from('broker_team_members')
+        .select('id,broker_id,is_active,member_status,password_set_at')
+        .eq('auth_user_id', user.id)
+        .limit(2);
+      if (memberError) throw memberError;
+      if (members && members.length > 1) return respond(403, { success: false, error: 'BROKER_MEMBERSHIP_SELECTION_REQUIRED' });
+
+      if (members?.length === 1) {
+        const member = members[0];
+        if (!member.is_active || member.member_status !== 'ACTIVE' || !member.password_set_at) {
+          return respond(403, { success: false, error: 'BROKER_TEAM_MEMBERSHIP_INACTIVE' });
+        }
+        brokerId = member.broker_id;
+        teamMemberId = member.id;
+      } else {
+        const { data: principal, error: principalError } = await supabaseAdmin
+          .from('brokers').select('id,platform_access_status')
+          .eq('auth_user_id', user.id).maybeSingle();
+        if (principalError) throw principalError;
+        if (!principal || principal.platform_access_status !== 'ACTIVE') {
+          return respond(403, { success: false, error: 'BROKER_IDENTITY_NOT_ACTIVE' });
+        }
+        brokerId = principal.id;
+      }
+
+      if (!brokerId) return respond(403, { success: false, error: 'BROKER_IDENTITY_NOT_FOUND' });
+
+      const { data: activeBroker, error: activeBrokerError } = await supabaseAdmin
+        .from('brokers').select('id,platform_access_status')
+        .eq('id', brokerId).maybeSingle();
+      if (activeBrokerError) throw activeBrokerError;
+      if (!activeBroker || activeBroker.platform_access_status !== 'ACTIVE') {
+        return respond(403, { success: false, error: 'BROKER_ACCOUNT_SUSPENDED' });
+      }
+
+      const { data: mission, error: missionError } = await supabaseAdmin
+        .from('missions').select('id')
+        .eq('id', missionId).eq('broker_id', brokerId).maybeSingle();
+      if (missionError) throw missionError;
+      if (!mission) return respond(404, { success: false, error: 'BROKER_MISSION_NOT_FOUND' });
+
+      const { data: record, error: assessmentError } = await supabaseAdmin
+        .from('mission_integrity_assessments').select('*')
+        .eq('mission_id', missionId).maybeSingle();
+      if (assessmentError) {
+        console.warn('[Broker Mission Integrity] Assessment lookup unavailable:', assessmentError.message);
+        return respond(503, { success: false, error: 'MISSION_INTEGRITY_NOT_AVAILABLE', message: 'The Mission Integrity assessment service is not available for this mission yet.' });
+      }
+
+      const { error: auditError } = await supabaseAdmin.from('broker_access_audit').insert({
+        broker_id: brokerId,
+        actor_auth_user_id: user.id,
+        subject_auth_user_id: user.id,
+        team_member_id: teamMemberId,
+        event_type: 'BROKER_MISSION_INTEGRITY_VIEWED',
+        event_details: { mission_id: missionId, assessment_available: Boolean(record) }
+      });
+      if (auditError) throw auditError;
+
+      const assessment = record ? {
+        overall_status: record.overall_status || null,
+        decision_code: record.decision_code || record.overall_status || null,
+        decision_summary: record.decision_summary || null,
+        identity_status: record.identity_status || null,
+        commercial_status: record.commercial_status || null,
+        payment_status: record.payment_status || null,
+        aml_status: record.aml_status || null,
+        mcf_status: record.mcf_status || null,
+        flight_status: record.flight_status || null,
+        ruleset_version: record.ruleset_version || null,
+        state_version: record.state_version ?? null,
+        last_evaluated_at: record.last_evaluated_at || null,
+        assessment_dirty: typeof record.assessment_dirty === 'boolean' ? record.assessment_dirty : null
+      } : null;
+      return respond(200, { success: true, data: { mission_id: missionId, assessment } });
+    } catch (error: any) {
+      console.error('[Broker Mission Integrity] Lookup failed:', error?.message || error);
+      return respond(503, { success: false, error: 'BROKER_MISSION_INTEGRITY_UNAVAILABLE', message: 'Mission Integrity status could not be loaded.' });
+    }
+  });
+
   // Lightweight CORS proxy route for Open Graph Image
   app.get('/og-image.png', async (req, res) => {
     const imageUrl = 'https://lh3.googleusercontent.com/d/1RiTlsS0MWvFhiLVcy6BtJFJSk-3YyoA8';
