@@ -533,17 +533,31 @@ async function handleMissionBankInstruction(request: Request, env: FinanceEnv, o
     return json(403, { success: false, error: "VERIFIED_USD_COLLECTION_DESTINATION_REQUIRED", message: "A verified USD collection account in the broker's verified country is required. NGN collection requires a verified FX quote, which is not currently connected to this broker flow." }, origin);
   }
 
+  const idempotencyKey = `broker-bank-instruction:${ctx.brokerId}:${missionId}:${pricingSnapshotId}:${destination.id}`;
+  const { data: existingInstruction, error: existingInstructionError } = await ctx.admin.from("broker_mission_bank_payment_instructions")
+    .select("id,payment_reference,expected_amount,currency_code,instruction_status,expires_at,destination_display_snapshot,destination_snapshot_ciphertext")
+    .eq("idempotency_key", idempotencyKey).maybeSingle();
+  if (existingInstructionError) throw existingInstructionError;
+  if (existingInstruction) {
+    const details = await decryptFinancialDetails(env.BROKER_FINANCE_ENCRYPTION_KEY, String(existingInstruction.destination_snapshot_ciphertext));
+    const { destination_snapshot_ciphertext: _secret, ...safeInstruction } = existingInstruction;
+    return json(200, { success: true, data: { ...safeInstruction, bank_details: details } }, origin);
+  }
+
   const paymentReference = "15D-BNK-" + Array.from(crypto.getRandomValues(new Uint8Array(7))).map((b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
   const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
   const displaySnapshot = { bank_name: destination.bank_name, account_name: destination.display_name, masked_identifier: destination.masked_identifier, currency_code: destination.currency_code };
   const { data: instruction, error: insertError } = await ctx.admin.from("broker_mission_bank_payment_instructions").insert({
     broker_id: ctx.brokerId, mission_id: missionId, pricing_snapshot_id: pricingSnapshotId,
-    collection_destination_id: destination.id, payment_reference: paymentReference,
+    collection_destination_id: destination.id, payment_reference: paymentReference, idempotency_key: idempotencyKey,
     expected_amount: quote.client_total, currency_code: quote.currency_code,
     instruction_status: "ACTIVE", destination_snapshot_ciphertext: destination.details_ciphertext,
     destination_display_snapshot: displaySnapshot, expires_at: expiresAt,
   }).select("id,payment_reference,expected_amount,currency_code,instruction_status,expires_at,destination_display_snapshot").single();
-  if (insertError) throw insertError;
+  if (insertError) {
+    if (insertError.code === "23505") return json(409, { success: false, error: "BANK_INSTRUCTION_ALREADY_CREATED", message: "A bank instruction for this mission quote already exists. Refresh the finance desk." }, origin);
+    throw insertError;
+  }
   const details = await decryptFinancialDetails(env.BROKER_FINANCE_ENCRYPTION_KEY, String(destination.details_ciphertext));
   await ctx.admin.from("broker_access_audit").insert({
     broker_id: ctx.brokerId, actor_auth_user_id: ctx.user.id, subject_auth_user_id: ctx.user.id,
