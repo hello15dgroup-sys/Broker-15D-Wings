@@ -360,6 +360,47 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
   return json(200, { success: true, duplicate: insertError?.code === "23505", confirmed, exact_amount_match: exactAmount, instruction_status: finalInstructionStatus, posted_to_ledger: false });
 }
 
+async function handlePricingSnapshot(request: Request, env: FinanceEnv, origin: string) {
+  const ctx = await resolveBroker(request, env);
+  if ("error" in ctx) return ctx.error;
+  if (!ctx.canCreateMissions) return json(403, { success: false, error: "BROKER_MISSION_PRICING_NOT_AUTHORIZED" }, origin);
+  const body = await request.json().catch(() => ({})) as Record<string, unknown>;
+  const missionId = safeText(body.mission_id, 64);
+  const markupPercentage = Number(body.markup_percentage);
+  if (!missionId || !Number.isFinite(markupPercentage) || markupPercentage < 0 || markupPercentage > 1000) {
+    return json(400, { success: false, error: "INVALID_BROKER_PRICING_INPUT" }, origin);
+  }
+  const { data: mission, error: missionError } = await ctx.admin.from("missions")
+    .select("id,broker_id,gross_operator_quote,operator_quote,platform_fee")
+    .eq("id", missionId).eq("broker_id", ctx.brokerId).maybeSingle();
+  if (missionError) throw missionError;
+  if (!mission) return json(404, { success: false, error: "BROKER_MISSION_NOT_FOUND" }, origin);
+  const baseCost = Number(mission.gross_operator_quote ?? mission.operator_quote ?? 0);
+  const platformFee = Number(mission.platform_fee ?? 0);
+  if (!Number.isFinite(baseCost) || baseCost <= 0 || !Number.isFinite(platformFee) || platformFee < 0) {
+    return json(422, { success: false, error: "MISSION_WHOLESALE_COST_NOT_VERIFIED" }, origin);
+  }
+  if (body.base_cost_displayed !== undefined && Math.abs(Number(body.base_cost_displayed) - baseCost) > 0.01) {
+    return json(409, { success: false, error: "MISSION_COST_CHANGED", message: "The mission wholesale cost changed. Refresh the mission before issuing a new proposal." }, origin);
+  }
+  const markupAmount = Number((baseCost * markupPercentage / 100).toFixed(8));
+  const clientTotal = Number((baseCost + markupAmount + platformFee).toFixed(8));
+  const { data: snapshot, error: insertError } = await ctx.admin.from("broker_pricing_snapshots").insert({
+    broker_id: ctx.brokerId, mission_id: missionId, created_by_auth_user_id: ctx.user.id,
+    base_cost: baseCost, markup_mode: "PERCENTAGE", markup_percentage: markupPercentage,
+    markup_amount: markupAmount, platform_fee: platformFee, client_total: clientTotal,
+    currency_code: "USD", pricing_version: 1,
+    pricing_snapshot: { source: "verified_mission_wholesale", platform_fee_source: "missions.platform_fee" },
+  }).select("id,mission_id,base_cost,markup_mode,markup_percentage,markup_amount,platform_fee,client_total,currency_code,created_at").single();
+  if (insertError) throw insertError;
+  await ctx.admin.from("broker_access_audit").insert({
+    broker_id: ctx.brokerId, actor_auth_user_id: ctx.user.id, subject_auth_user_id: ctx.user.id,
+    team_member_id: ctx.teamMemberId, event_type: "BROKER_MISSION_PRICING_SNAPSHOT_CREATED",
+    event_details: { mission_id: missionId, pricing_snapshot_id: snapshot.id, markup_percentage: markupPercentage, client_total: clientTotal, currency: "USD" },
+  });
+  return json(201, { success: true, data: snapshot }, origin);
+}
+
 export async function handleBrokerFinanceAPI(request: Request, env: FinanceEnv, pathname: string): Promise<Response> {
   const origin = request.headers.get("Origin") || "";
   const allowed = (env.BROKER_PORTAL_ORIGINS || "").split(",").map((v) => v.trim()).filter(Boolean);
@@ -371,6 +412,9 @@ export async function handleBrokerFinanceAPI(request: Request, env: FinanceEnv, 
   if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return json(503, { success: false, error: "BROKER_FINANCE_SERVICE_NOT_CONFIGURED" }, origin);
 
   try {
+    if (pathname === "/api/broker/finance/pricing-snapshot" && request.method === "POST") {
+      return await handlePricingSnapshot(request, env, origin);
+    }
     if (pathname === "/api/broker/finance/stablecoin-address" && request.method === "POST") {
       return await handleStablecoinAddress(request, env, origin);
     }
