@@ -633,6 +633,19 @@ async function handleMissionBankInstruction(request: Request, env: FinanceEnv, o
     return json(403, { success: false, error: "VERIFIED_USD_COLLECTION_DESTINATION_REQUIRED", message: "A verified USD collection account in the broker's verified country is required. NGN collection requires a verified FX quote, which is not currently connected to this broker flow." }, origin);
   }
 
+  const { data: usdAsset, error: usdAssetError } = await ctx.admin.from("financial_assets")
+    .select("id").eq("asset_code", "USD").eq("asset_class", "FIAT").eq("asset_status", "ACTIVE").maybeSingle();
+  if (usdAssetError) throw usdAssetError;
+  if (!usdAsset) return json(503, { success: false, error: "USD_ASSET_NOT_CONFIGURED" }, origin);
+  const now = new Date().toISOString();
+  const { data: bankRail, error: bankRailError } = await ctx.admin.from("broker_payment_rail_rules")
+    .select("id").eq("country_code", String(profile.country_code).toUpperCase()).eq("asset_id", usdAsset.id)
+    .is("network_id", null).is("provider_id", null).eq("operation", "COLLECTION")
+    .eq("rule_status", "APPROVED").eq("enabled", true).lte("effective_from", now)
+    .or("effective_until.is.null,effective_until.gt." + now).maybeSingle();
+  if (bankRailError) throw bankRailError;
+  if (!bankRail) return json(403, { success: false, error: "BANK_COLLECTION_COUNTRY_NOT_APPROVED" }, origin);
+
   const { data: competingCryptoInstruction, error: competingCryptoError } = await ctx.admin.from("broker_mission_payment_instructions")
     .select("id").eq("broker_id", ctx.brokerId).eq("mission_id", missionId)
     .in("instruction_status", ["PROVISIONING","ACTIVE","PAYMENT_PENDING","REVIEW_REQUIRED","PAID"]).limit(1).maybeSingle();
