@@ -427,7 +427,7 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
     const { data: network } = await admin.from("financial_networks").select("network_code").eq("id", instruction.network_id).maybeSingle();
     if (!network || String(network.network_code).toLowerCase() !== generatedNetwork) {
       await admin.from("broker_mission_payment_instructions").update({ instruction_status: "REVIEW_REQUIRED", updated_at: new Date().toISOString() }).eq("id", instruction.id);
-      await updateMissionPaymentClaim(admin, instruction.payment_claim_id, "EXPIRED");
+      await updateMissionPaymentClaim(admin, instruction.payment_claim_id, "REVIEW_REQUIRED");
       await admin.from("broker_financial_events").insert({
         broker_id: instruction.broker_id, mission_id: instruction.mission_id, provider_id: instruction.provider_id,
         provider_account_id: instruction.financial_account_id, asset_id: instruction.asset_id, network_id: instruction.network_id,
@@ -480,7 +480,8 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
     await admin.from("broker_mission_payment_instructions").update({
       instruction_status: "REVIEW_REQUIRED", updated_at: new Date().toISOString(),
     }).eq("id", instruction.id).neq("instruction_status", "PAID");
-    await updateMissionPaymentClaim(admin, instruction.payment_claim_id, "REVIEW_REQUIRED");
+    const failedClaimStatus = instruction.instruction_status === "EXPIRED" || Date.parse(instruction.expires_at) <= Date.now() ? "EXPIRED" : "REVIEW_REQUIRED";
+    await updateMissionPaymentClaim(admin, instruction.payment_claim_id, failedClaimStatus);
     const { data: failureProvider } = await admin.from("financial_providers").select("id").eq("provider_code", "QUIDAX").maybeSingle();
     if (failureProvider) {
       const { error: failedEventError } = await admin.from("broker_financial_events").insert({
