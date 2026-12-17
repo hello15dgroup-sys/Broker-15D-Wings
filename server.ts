@@ -302,6 +302,14 @@ async function startServer() {
 
       if (!brokerId) return respond(403, { success: false, error: 'BROKER_IDENTITY_NOT_FOUND' });
 
+      const { data: activeBroker, error: activeBrokerError } = await supabaseAdmin
+        .from('brokers').select('id,platform_access_status')
+        .eq('id', brokerId).maybeSingle();
+      if (activeBrokerError) throw activeBrokerError;
+      if (!activeBroker || activeBroker.platform_access_status !== 'ACTIVE') {
+        return respond(403, { success: false, error: 'BROKER_ACCOUNT_SUSPENDED' });
+      }
+
       const { data: rows, error: ledgerError } = await supabaseAdmin
         .from('broker_commission_ledger')
         .select('id,mission_id,earned_commission_amount,currency,settlement_status,settled_at,created_at')
@@ -403,6 +411,14 @@ async function startServer() {
           return respond(403, { success: false, error: 'BROKER_IDENTITY_NOT_ACTIVE' });
         }
         brokerId = principal.id;
+      }
+
+      const { data: activeBroker, error: activeBrokerError } = await supabaseAdmin
+        .from('brokers').select('id,platform_access_status')
+        .eq('id', brokerId).maybeSingle();
+      if (activeBrokerError) throw activeBrokerError;
+      if (!activeBroker || activeBroker.platform_access_status !== 'ACTIVE') {
+        return respond(403, { success: false, error: 'BROKER_ACCOUNT_SUSPENDED' });
       }
 
       const { data: mission, error: missionError } = await supabaseAdmin
