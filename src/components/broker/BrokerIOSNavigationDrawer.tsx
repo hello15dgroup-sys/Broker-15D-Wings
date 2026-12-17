@@ -25,8 +25,7 @@ import {
   Mail,
   Calculator,
   Wallet,
-  BookOpen,
-  ShieldCheck
+  BookOpen
 } from 'lucide-react';
 
 export type BrokerTabType = 
