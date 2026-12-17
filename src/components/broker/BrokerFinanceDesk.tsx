@@ -23,6 +23,7 @@ type FinanceData = {
   events: FinanceEvent[];
   mission_payment_instructions: Array<{ id: string; mission_id: string; payment_address?: string | null; destination_tag?: string | null; network_code?: string | null; expected_amount: number; expected_currency_code: string; instruction_status: string; expires_at: string }>;
   bank_payment_instructions: Array<{ id: string; mission_id: string; payment_reference: string; expected_amount: number; currency_code: string; instruction_status: string; expires_at: string }>;
+  pricing_snapshots: Array<{ id: string; mission_id?: string | null; markup_percentage: number; markup_amount: number; client_total: number; currency_code: string; created_at: string }>;
 };
 
 const statusLabel = (value: string) => value.replaceAll("_", " ").toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
@@ -240,6 +241,17 @@ export default function BrokerFinanceDesk({ brokerId }: { brokerId: string }) {
             <span className="text-[10px] font-lexend rounded-full bg-slate-100 text-slate-700 px-2.5 py-1">{statusLabel(item.instruction_status)}</span>
           </div>)}
         </div> : <p className="font-lexend text-xs text-slate-500 mt-4">No mission-specific stablecoin payment instructions have been issued.</p>}
+      </section>
+
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+        <h3 className="font-lexend text-sm font-semibold text-slate-900">Broker markup history</h3>
+        <p className="font-lexend text-[11px] leading-5 text-slate-500 mt-1">These are immutable quote snapshots. A quoted markup becomes a confirmed earning only after the related mission payment is verified; it is not automatically withdrawable.</p>
+        {data?.pricing_snapshots?.length ? <div className="mt-4 space-y-3">
+          {data.pricing_snapshots.map(item => <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3 last:border-0">
+            <div><p className="font-lexend text-xs text-slate-900">{item.mission_id || "Mission quote"} · {Number(item.markup_percentage).toFixed(2)}% markup</p><p className="font-lexend text-[10px] text-slate-500 mt-1">Client total {amount(item.client_total, item.currency_code)} · {new Date(item.created_at).toLocaleString()}</p></div>
+            <p className="font-lexend text-xs font-semibold text-slate-900">{amount(item.markup_amount, item.currency_code)}</p>
+          </div>)}
+        </div> : <p className="font-lexend text-xs text-slate-500 mt-3">No broker markup quotes have been recorded.</p>}
       </section>
 
       <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
