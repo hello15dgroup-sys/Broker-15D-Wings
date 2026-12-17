@@ -430,6 +430,68 @@ async function handleBankDestination(request: Request, env: FinanceEnv, origin: 
   return json(201, { success: true, data: destination }, origin);
 }
 
+async function decryptFinancialDetails(secret: string, ciphertext: string): Promise<Record<string, string>> {
+  const hex = ciphertext.replace(/^\\\\x/, "");
+  if (!/^[0-9a-f]+$/i.test(hex) || hex.length < 56 || hex.length % 2 !== 0) throw new Error("INVALID_ENCRYPTED_FINANCIAL_DETAILS");
+  const bytes = new Uint8Array(hex.match(/.{2}/g)!.map((part) => parseInt(part, 16)));
+  const iv = bytes.slice(0, 12);
+  const encrypted = bytes.slice(12);
+  const rawKey = Uint8Array.from(atob(secret), (char) => char.charCodeAt(0));
+  if (rawKey.length !== 32) throw new Error("BROKER_FINANCE_ENCRYPTION_KEY_MUST_BE_32_BYTES_BASE64");
+  const key = await crypto.subtle.importKey("raw", rawKey, { name: "AES-GCM" }, false, ["decrypt"]);
+  const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, encrypted);
+  return JSON.parse(new TextDecoder().decode(plaintext));
+}
+
+async function handleMissionBankInstruction(request: Request, env: FinanceEnv, origin: string) {
+  if (!env.BROKER_FINANCE_ENCRYPTION_KEY) return json(503, { success: false, error: "BROKER_FINANCE_ENCRYPTION_NOT_CONFIGURED" }, origin);
+  const ctx = await resolveBroker(request, env);
+  if ("error" in ctx) return ctx.error;
+  if (!ctx.canCreateMissions) return json(403, { success: false, error: "BROKER_MISSION_PRICING_NOT_AUTHORIZED" }, origin);
+  const body = await request.json().catch(() => ({})) as Record<string, unknown>;
+  const missionId = safeText(body.mission_id, 64);
+  const pricingSnapshotId = safeText(body.pricing_snapshot_id, 64);
+  const destinationId = safeText(body.collection_destination_id, 64);
+  if (!missionId || !pricingSnapshotId || !destinationId) return json(400, { success: false, error: "MISSION_BANK_INSTRUCTION_DETAILS_REQUIRED" }, origin);
+
+  const [{ data: profile, error: profileError }, { data: quote, error: quoteError }, { data: destination, error: destinationError }] = await Promise.all([
+    ctx.admin.from("broker_financial_profiles").select("country_code,kyc_status,aml_status").eq("broker_id", ctx.brokerId).maybeSingle(),
+    ctx.admin.from("broker_pricing_snapshots").select("id,client_total,currency_code").eq("id", pricingSnapshotId).eq("broker_id", ctx.brokerId).eq("mission_id", missionId).maybeSingle(),
+    ctx.admin.from("broker_collection_destinations").select("id,country_code,currency_code,bank_name,display_name,masked_identifier,verification_status,details_ciphertext")
+      .eq("id", destinationId).eq("broker_id", ctx.brokerId).eq("destination_type", "BANK_ACCOUNT").maybeSingle(),
+  ]);
+  if (profileError) throw profileError;
+  if (quoteError) throw quoteError;
+  if (destinationError) throw destinationError;
+  if (!profile?.country_code || profile.kyc_status !== "VERIFIED" || profile.aml_status !== "CLEAR") {
+    return json(403, { success: false, error: "BROKER_KYC_COUNTRY_NOT_VERIFIED" }, origin);
+  }
+  if (!quote || quote.currency_code !== "USD" || !destination ||
+      destination.verification_status !== "VERIFIED" || destination.country_code !== profile.country_code ||
+      destination.currency_code !== "USD" || !destination.details_ciphertext) {
+    return json(403, { success: false, error: "VERIFIED_USD_COLLECTION_DESTINATION_REQUIRED", message: "A verified USD collection account in the broker's verified country is required. NGN collection requires a verified FX quote, which is not currently connected to this broker flow." }, origin);
+  }
+
+  const paymentReference = "15D-BNK-" + Array.from(crypto.getRandomValues(new Uint8Array(7))).map((b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+  const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  const displaySnapshot = { bank_name: destination.bank_name, account_name: destination.display_name, masked_identifier: destination.masked_identifier, currency_code: destination.currency_code };
+  const { data: instruction, error: insertError } = await ctx.admin.from("broker_mission_bank_payment_instructions").insert({
+    broker_id: ctx.brokerId, mission_id: missionId, pricing_snapshot_id: pricingSnapshotId,
+    collection_destination_id: destination.id, payment_reference: paymentReference,
+    expected_amount: quote.client_total, currency_code: quote.currency_code,
+    instruction_status: "ACTIVE", destination_snapshot_ciphertext: destination.details_ciphertext,
+    destination_display_snapshot: displaySnapshot, expires_at: expiresAt,
+  }).select("id,payment_reference,expected_amount,currency_code,instruction_status,expires_at,destination_display_snapshot").single();
+  if (insertError) throw insertError;
+  const details = await decryptFinancialDetails(env.BROKER_FINANCE_ENCRYPTION_KEY, String(destination.details_ciphertext));
+  await ctx.admin.from("broker_access_audit").insert({
+    broker_id: ctx.brokerId, actor_auth_user_id: ctx.user.id, subject_auth_user_id: ctx.user.id,
+    team_member_id: ctx.teamMemberId, event_type: "BROKER_MISSION_BANK_PAYMENT_INSTRUCTION_CREATED",
+    event_details: { mission_id: missionId, instruction_id: instruction.id, payment_reference: paymentReference },
+  });
+  return json(201, { success: true, data: { ...instruction, bank_details: details } }, origin);
+}
+
 async function handlePricingSnapshot(request: Request, env: FinanceEnv, origin: string) {
   const ctx = await resolveBroker(request, env);
   if ("error" in ctx) return ctx.error;
@@ -523,6 +585,9 @@ export async function handleBrokerFinanceAPI(request: Request, env: FinanceEnv, 
         routes.push({ currency: asset.asset_code, asset_name: asset.display_name, network: network.network_code, provider: provider.display_name });
       }
       return json(200, { success: true, data: routes, country_code: profile.country_code }, origin);
+    }
+    if (pathname === "/api/broker/finance/mission-bank-instruction" && request.method === "POST") {
+      return await handleMissionBankInstruction(request, env, origin);
     }
     if (pathname === "/api/broker/finance/bank-destination" && request.method === "POST") {
       return await handleBankDestination(request, env, origin);
