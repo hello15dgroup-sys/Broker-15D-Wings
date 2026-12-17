@@ -371,7 +371,7 @@ async function encryptFinancialDetails(secret: string, value: Record<string, str
   const combined = new Uint8Array(iv.length + encrypted.length);
   combined.set(iv, 0);
   combined.set(encrypted, iv.length);
-  return "\\\\x" + Array.from(combined).map((b) => b.toString(16).padStart(2, "0")).join("");
+  return String.fromCharCode(92) + "x" + Array.from(combined).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 async function handleBankDestination(request: Request, env: FinanceEnv, origin: string) {
@@ -536,20 +536,25 @@ export async function handleBrokerFinanceAPI(request: Request, env: FinanceEnv, 
     if (pathname === "/api/broker/finance/summary" && request.method === "GET") {
       const ctx = await resolveBroker(request, env);
       if ("error" in ctx) return ctx.error;
-      const [accounts, commissions, withdrawals] = await Promise.all([
+      const [accounts, collectionDestinations, payoutDestinations, commissions, withdrawals, events, missionPayments, bankInstructions] = await Promise.all([
         ctx.admin.from("broker_financial_accounts").select("id,account_kind,currency_code,account_status,account_name,account_number_masked,bank_name,wallet_address,destination_tag,created_at").eq("broker_id", ctx.brokerId).order("created_at", { ascending: false }),
+        ctx.admin.from("broker_collection_destinations").select("id,destination_type,country_code,currency_code,display_name,masked_identifier,bank_name,verification_status,is_default,created_at").eq("broker_id", ctx.brokerId).order("created_at", { ascending: false }),
+        ctx.admin.from("broker_payout_destinations").select("id,destination_type,country_code,currency_code,display_name,masked_identifier,bank_name,verification_status,is_default,created_at").eq("broker_id", ctx.brokerId).order("created_at", { ascending: false }),
         ctx.admin.from("broker_commission_ledger").select("id,mission_id,earned_commission_amount,currency,settlement_status,settled_at,created_at").eq("broker_id", ctx.brokerId).order("created_at", { ascending: false }).limit(100),
         ctx.admin.from("broker_withdrawal_requests").select("id,amount,fee_amount,destination_amount,currency_code,destination_currency_code,withdrawal_status,provider_transfer_reference,created_at,settled_at").eq("broker_id", ctx.brokerId).order("created_at", { ascending: false }).limit(100),
+        ctx.admin.from("broker_financial_events").select("id,mission_id,event_type,event_status,amount,fee_amount,currency_code,provider_transaction_reference,blockchain_transaction_hash,created_at").eq("broker_id", ctx.brokerId).order("created_at", { ascending: false }).limit(100),
+        ctx.admin.from("broker_mission_payment_instructions").select("id,mission_id,asset_id,network_id,expected_amount,expected_currency_code,instruction_status,expires_at,created_at").eq("broker_id", ctx.brokerId).order("created_at", { ascending: false }).limit(100),
+        ctx.admin.from("broker_mission_bank_payment_instructions").select("id,mission_id,payment_reference,expected_amount,currency_code,instruction_status,expires_at,created_at,destination_display_snapshot").eq("broker_id", ctx.brokerId).order("created_at", { ascending: false }).limit(100),
       ]);
-      if (accounts.error) throw accounts.error;
-      if (commissions.error) throw commissions.error;
-      if (withdrawals.error) throw withdrawals.error;
+      for (const result of [accounts, collectionDestinations, payoutDestinations, commissions, withdrawals, events, missionPayments, bankInstructions]) {
+        if (result.error) throw result.error;
+      }
       await ctx.admin.from("broker_access_audit").insert({
         broker_id: ctx.brokerId, actor_auth_user_id: ctx.user.id, subject_auth_user_id: ctx.user.id,
         team_member_id: ctx.teamMemberId, event_type: "BROKER_FINANCIAL_DESK_VIEWED",
-        event_details: { account_count: accounts.data?.length || 0 },
+        event_details: { account_count: accounts.data?.length || 0, collection_destination_count: collectionDestinations.data?.length || 0, payout_destination_count: payoutDestinations.data?.length || 0 },
       });
-      return json(200, { success: true, data: { accounts: accounts.data || [], commissions: commissions.data || [], withdrawals: withdrawals.data || [] } }, origin);
+      return json(200, { success: true, data: { accounts: accounts.data || [], collection_destinations: collectionDestinations.data || [], payout_destinations: payoutDestinations.data || [], commissions: commissions.data || [], withdrawals: withdrawals.data || [], events: events.data || [], mission_payment_instructions: missionPayments.data || [], bank_payment_instructions: bankInstructions.data || [] } }, origin);
     }
     return json(404, { success: false, error: "BROKER_FINANCE_ROUTE_NOT_FOUND" }, origin);
   } catch {
