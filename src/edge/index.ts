@@ -1,6 +1,7 @@
 import { ChatDO } from './ChatDO';
 import { createClient } from '@supabase/supabase-js';
 import { handleCommsAPI } from './CommsAPI';
+import { handleBrokerFinanceAPI } from './BrokerFinanceAPI';
 
 export { ChatDO };
 
@@ -18,6 +19,9 @@ export interface Env {
   SUPABASE_SERVICE_ROLE_KEY: string;
   BROKER_PORTAL_ORIGINS?: string;
   VIP_APP_ORIGIN?: string;
+  QUIDAX_API_SECRET?: string;
+  QUIDAX_WEBHOOK_SECRET?: string;
+  BROKER_FINANCE_ENCRYPTION_KEY?: string;
   CHAT_DO: DurableObjectNamespace;
   GAS_WEBHOOK_URL: string;
   AI: any;
@@ -556,6 +560,10 @@ export default {
 
     if (url.pathname === "/api/broker/mission-ticket" && request.method === "POST") {
       return handleBrokerMissionTicket(request, env);
+    }
+
+    if (url.pathname.startsWith("/api/broker/finance/")) {
+      return handleBrokerFinanceAPI(request, env, url.pathname);
     }
 
     if (url.pathname === "/api/broker/team" && request.method === "POST") {
