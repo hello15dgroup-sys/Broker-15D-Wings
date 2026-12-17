@@ -954,12 +954,22 @@ export async function handleBrokerFinanceAPI(request: Request, env: FinanceEnv, 
       for (const result of [profile, accounts, collectionDestinations, payoutDestinations, walletBalances, commissions, withdrawals, events, missionPayments, bankInstructions]) {
         if (result.error) throw result.error;
       }
+      const missionPaymentRows = missionPayments.data || [];
+      let missionPaymentInstructions = missionPaymentRows;
+      if (missionPaymentRows.length) {
+        const networkIds = [...new Set(missionPaymentRows.map((item: any) => item.network_id).filter(Boolean))];
+        const { data: networkRows, error: networkRowsError } = await ctx.admin.from("financial_networks")
+          .select("id,network_code").in("id", networkIds);
+        if (networkRowsError) throw networkRowsError;
+        const networkMap = new Map((networkRows || []).map((item: any) => [item.id, item.network_code]));
+        missionPaymentInstructions = missionPaymentRows.map((item: any) => ({ ...item, network_code: networkMap.get(item.network_id) || null }));
+      }
       await ctx.admin.from("broker_access_audit").insert({
         broker_id: ctx.brokerId, actor_auth_user_id: ctx.user.id, subject_auth_user_id: ctx.user.id,
         team_member_id: ctx.teamMemberId, event_type: "BROKER_FINANCIAL_DESK_VIEWED",
         event_details: { account_count: accounts.data?.length || 0, collection_destination_count: collectionDestinations.data?.length || 0, payout_destination_count: payoutDestinations.data?.length || 0 },
       });
-      return json(200, { success: true, data: { profile: profile.data || null, accounts: accounts.data || [], collection_destinations: collectionDestinations.data || [], payout_destinations: payoutDestinations.data || [], wallet_balances: walletBalances.data || [], commissions: commissions.data || [], withdrawals: withdrawals.data || [], events: events.data || [], mission_payment_instructions: missionPayments.data || [], bank_payment_instructions: bankInstructions.data || [] } }, origin);
+      return json(200, { success: true, data: { profile: profile.data || null, accounts: accounts.data || [], collection_destinations: collectionDestinations.data || [], payout_destinations: payoutDestinations.data || [], wallet_balances: walletBalances.data || [], commissions: commissions.data || [], withdrawals: withdrawals.data || [], events: events.data || [], mission_payment_instructions: missionPaymentInstructions, bank_payment_instructions: bankInstructions.data || [] } }, origin);
     }
     return json(404, { success: false, error: "BROKER_FINANCE_ROUTE_NOT_FOUND" }, origin);
   } catch {
