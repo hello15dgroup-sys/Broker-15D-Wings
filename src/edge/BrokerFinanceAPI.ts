@@ -244,18 +244,20 @@ async function handleStablecoinAddress(request: Request, env: FinanceEnv, origin
     addressUrl.searchParams.set("network", networkCode);
     const addressResponse = await fetch(addressUrl.toString(), { method: "POST", headers: quidaxHeaders });
     const addressPayload: any = await addressResponse.json().catch(() => ({}));
-    const walletAddress = addressPayload?.data?.address;
+    const walletAddress = addressPayload?.data?.address || null;
     const addressReference = addressPayload?.data?.id;
-    if (!addressResponse.ok || addressPayload?.status !== "success" || !walletAddress || !addressReference) {
+    if (!addressResponse.ok || addressPayload?.status !== "success" || !addressReference) {
       throw new Error(`QUIDAX_ADDRESS_CREATE_FAILED_${addressResponse.status}`);
     }
+    const accountStatus = walletAddress ? "ACTIVE" : "PROVISIONING";
+    const instructionStatus = walletAddress ? "ACTIVE" : "PROVISIONING";
 
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
     const { data: account, error: accountError } = await ctx.admin.from("broker_financial_accounts").insert({
       broker_id: ctx.brokerId, provider_id: provider.id, asset_id: asset.id, network_id: network.id,
       account_kind: "STABLECOIN_COLLECTION", provider_customer_reference: customerId,
       provider_account_reference: addressReference, provider_wallet_reference: addressReference,
-      currency_code: currency, account_status: "ACTIVE", wallet_address: walletAddress,
+      currency_code: currency, account_status: accountStatus, wallet_address: walletAddress,
       destination_tag: addressPayload.data.destination_tag || null,
       custody_model: "UNKNOWN", is_default: false,
       provider_metadata: { provider: "QUIDAX", network: networkCode, mission_id: missionId },
@@ -268,7 +270,7 @@ async function handleStablecoinAddress(request: Request, env: FinanceEnv, origin
       country_code: country, provider_customer_reference: customerId, provider_address_reference: addressReference,
       payment_address: walletAddress, destination_tag: addressPayload.data.destination_tag || null,
       expected_amount: quote.client_total, expected_currency_code: currency,
-      instruction_status: "ACTIVE", idempotency_key: idem, expires_at: expiresAt,
+      instruction_status: instructionStatus, idempotency_key: idem, expires_at: expiresAt,
     }).select("id,instruction_status,payment_address,destination_tag,expected_amount,expected_currency_code,expires_at").single();
     if (instructionError) throw instructionError;
 
@@ -280,7 +282,7 @@ async function handleStablecoinAddress(request: Request, env: FinanceEnv, origin
       team_member_id: ctx.teamMemberId, event_type: "BROKER_MISSION_STABLECOIN_INSTRUCTION_CREATED",
       event_details: { mission_id: missionId, asset: currency, network: networkCode, country_code: country, instruction_id: instruction.id },
     });
-    return json(201, { success: true, data: instruction }, origin);
+    return json(201, { success: true, data: instruction, message: walletAddress ? "Mission deposit address is ready." : "Quidax is generating the address. Do not send funds until the address is available." }, origin);
   } catch (error: any) {
     await ctx.admin.from("broker_financial_account_provisioning_requests").update({
       request_status: "FAILED", failure_code: "QUIDAX_PROVISIONING_FAILED",
