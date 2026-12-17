@@ -365,7 +365,7 @@ async function startServer() {
     if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
       return respond(503, { success: false, error: 'BROKER_INTEGRITY_SERVICE_NOT_CONFIGURED' });
     }
-    const bearer = String(req.headers.authorization || '').replace(/^Bearer\\s+/i, '').trim();
+    const bearer = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
     if (!bearer) return respond(401, { success: false, error: 'BROKER_AUTH_REQUIRED' });
     const missionId = String(req.params.missionId || '').trim();
     if (!missionId || missionId.length > 128) return respond(400, { success: false, error: 'MISSION_ID_INVALID' });
