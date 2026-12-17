@@ -106,6 +106,11 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
   const [savingPricing, setSavingPricing] = useState(false);
   const [pricingError, setPricingError] = useState("");
   const [pricingSnapshotId, setPricingSnapshotId] = useState<string | null>(null);
+  const [stablecoinRoutes, setStablecoinRoutes] = useState<Array<{ currency: string; asset_name: string; network: string; provider: string }>>([]);
+  const [selectedStablecoinRoute, setSelectedStablecoinRoute] = useState("");
+  const [creatingPaymentInstruction, setCreatingPaymentInstruction] = useState(false);
+  const [paymentInstruction, setPaymentInstruction] = useState<{ payment_address: string; expected_amount: number; expected_currency_code: string; destination_tag?: string | null } | null>(null);
+  const [paymentInstructionError, setPaymentInstructionError] = useState("");
 
   const brokerProfitUsd = Math.round((baselineWholesaleCostUsd * markupPercent) / 100);
   const totalClientPriceUsd = baselineWholesaleCostUsd + brokerProfitUsd;
@@ -169,6 +174,14 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
 
       const saved = payload.data;
       setPricingSnapshotId(saved.id);
+      const routesResponse = await fetch("/api/broker/finance/eligible-stablecoin-routes", {
+        headers: { Authorization: `Bearer ${token}` }, cache: "no-store",
+      });
+      const routesPayload = await routesResponse.json().catch(() => ({}));
+      if (routesResponse.ok && routesPayload.success && Array.isArray(routesPayload.data)) {
+        setStablecoinRoutes(routesPayload.data);
+        if (routesPayload.data.length) setSelectedStablecoinRoute(`${routesPayload.data[0].currency}:${routesPayload.data[0].network}`);
+      }
       if (onProposalGenerated) {
         onProposalGenerated({
           agencyName,
@@ -185,6 +198,34 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
       setPricingError(error instanceof Error ? error.message : "Could not record this broker price.");
     } finally {
       setSavingPricing(false);
+    }
+  };
+
+
+  const handleCreateStablecoinInstruction = async () => {
+    if (!pricingSnapshotId || !selectedStablecoinRoute) return;
+    setCreatingPaymentInstruction(true);
+    setPaymentInstructionError("");
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (!token) throw new Error("Your broker session has expired. Sign in again.");
+      const [currency, network] = selectedStablecoinRoute.split(":");
+      const response = await fetch("/api/broker/finance/stablecoin-address", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ mission_id: missionId, pricing_snapshot_id: pricingSnapshotId, currency, network }),
+        cache: "no-store",
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload.success || !payload.data?.payment_address) {
+        throw new Error(payload.message || payload.error || "A stablecoin payment instruction could not be created.");
+      }
+      setPaymentInstruction(payload.data);
+    } catch (error) {
+      setPaymentInstructionError(error instanceof Error ? error.message : "Could not create the payment instruction.");
+    } finally {
+      setCreatingPaymentInstruction(false);
     }
   };
 
@@ -389,6 +430,51 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
 
           </div>
 
+
+          {pricingSnapshotId && (
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+              <div>
+                <p className="font-lexend text-xs font-semibold text-slate-900">Mission payment instruction</p>
+                <p className="font-lexend text-[10px] leading-5 text-slate-500 mt-1">A unique address is generated for this mission and quote. Only country-approved assets and networks appear here.</p>
+              </div>
+              {stablecoinRoutes.length > 0 ? (
+                <>
+                  <select
+                    value={selectedStablecoinRoute}
+                    onChange={(e) => { setSelectedStablecoinRoute(e.target.value); setPaymentInstruction(null); }}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-lexend text-slate-800"
+                  >
+                    {stablecoinRoutes.map((route) => (
+                      <option key={route.currency + route.network} value={route.currency + ":" + route.network}>
+                        {route.currency} · {route.network} · {route.provider}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleCreateStablecoinInstruction}
+                    disabled={creatingPaymentInstruction || Boolean(paymentInstruction)}
+                    className="w-full rounded-lg bg-[#030507] text-white px-4 py-2.5 text-xs font-lexend disabled:opacity-50"
+                  >
+                    {creatingPaymentInstruction ? "Creating mission address…" : paymentInstruction ? "Mission address created" : "Create stablecoin payment address"}
+                  </button>
+                </>
+              ) : (
+                <p className="font-lexend text-[11px] leading-5 text-amber-800">No stablecoin route is currently approved for the broker's verified country. No address or payment instruction has been fabricated.</p>
+              )}
+              {paymentInstructionError && <p className="font-lexend text-[11px] text-red-700">{paymentInstructionError}</p>}
+              {paymentInstruction && (
+                <div className="rounded-lg bg-white border border-slate-200 p-3">
+                  <p className="font-lexend text-[10px] uppercase tracking-wider text-slate-500">Send exactly</p>
+                  <p className="font-lexend text-lg font-semibold text-slate-900 mt-1">{paymentInstruction.expected_amount} {paymentInstruction.expected_currency_code}</p>
+                  <p className="font-lexend text-[10px] uppercase tracking-wider text-slate-500 mt-3">Mission payment address</p>
+                  <p className="font-mono text-xs text-slate-900 break-all mt-1">{paymentInstruction.payment_address}</p>
+                  {paymentInstruction.destination_tag && <p className="font-lexend text-[10px] text-slate-600 mt-2">Destination tag: {paymentInstruction.destination_tag}</p>}
+                  <p className="font-lexend text-[10px] leading-5 text-slate-500 mt-2">15D verifies the provider transaction and amount before the mission payment can be treated as confirmed.</p>
+                </div>
+              )}
+            </div>
+          )}
           {pricingError && <p className="text-[11px] leading-5 text-red-700 font-lexend">{pricingError}</p>}
           {pricingSnapshotId && <p className="text-[10px] text-emerald-700 font-lexend">Price recorded · {pricingSnapshotId}</p>}
           <div className="pt-4 flex gap-3">
