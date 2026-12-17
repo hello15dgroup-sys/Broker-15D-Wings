@@ -224,6 +224,7 @@ create table if not exists public.broker_mission_payment_instructions (
   pricing_snapshot_id uuid not null references public.broker_pricing_snapshots(id) on delete restrict,
   provider_id uuid not null references public.financial_providers(id) on delete restrict,
   financial_account_id uuid references public.broker_financial_accounts(id) on delete restrict,
+  provisioning_request_id uuid references public.broker_financial_account_provisioning_requests(id) on delete restrict,
   asset_id uuid not null references public.financial_assets(id) on delete restrict,
   network_id uuid not null references public.financial_networks(id) on delete restrict,
   country_code char(2) not null,
