@@ -103,12 +103,12 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
   const [customLogoUrl, setCustomLogoUrl] = useState<string>('');
   const [copied, setCopied] = useState(false);
   const [showPreviewModal, setShowPreviewModal] = useState(false);
-
-  const usdToNgnRate = 1480;
+  const [savingPricing, setSavingPricing] = useState(false);
+  const [pricingError, setPricingError] = useState("");
+  const [pricingSnapshotId, setPricingSnapshotId] = useState<string | null>(null);
 
   const brokerProfitUsd = Math.round((baselineWholesaleCostUsd * markupPercent) / 100);
   const totalClientPriceUsd = baselineWholesaleCostUsd + brokerProfitUsd;
-  const totalClientPriceNgn = totalClientPriceUsd * usdToNgnRate;
 
   const fontSpec = GOOGLE_FONTS.find(f => f.name === selectedFont) || GOOGLE_FONTS[0];
 
@@ -148,19 +148,44 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
     setTimeout(() => setCopied(false), 3000);
   };
 
-  const handleGenerate = () => {
-    if (onProposalGenerated) {
-      onProposalGenerated({
-        agencyName,
-        markupPercent,
-        brokerProfitUsd,
-        totalClientPriceUsd,
-        proposalLink,
-        fontFamily: fontSpec.family,
-        logoUrl: customLogoUrl
+  const handleGenerate = async () => {
+    setSavingPricing(true);
+    setPricingError("");
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (!token) throw new Error("Your broker session has expired. Sign in again.");
+
+      const response = await fetch("/api/broker/finance/pricing-snapshot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ mission_id: missionId, markup_percentage: markupPercent, base_cost_displayed: baselineWholesaleCostUsd }),
+        cache: "no-store",
       });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload.success || !payload.data?.id) {
+        throw new Error(payload.message || payload.error || "The broker's price could not be recorded against the verified mission quote.");
+      }
+
+      const saved = payload.data;
+      setPricingSnapshotId(saved.id);
+      if (onProposalGenerated) {
+        onProposalGenerated({
+          agencyName,
+          markupPercent: Number(saved.markup_percentage),
+          brokerProfitUsd: Number(saved.markup_amount),
+          totalClientPriceUsd: Number(saved.client_total),
+          proposalLink,
+          fontFamily: fontSpec.family,
+          logoUrl: customLogoUrl
+        });
+      }
+      setShowPreviewModal(true);
+    } catch (error) {
+      setPricingError(error instanceof Error ? error.message : "Could not record this broker price.");
+    } finally {
+      setSavingPricing(false);
     }
-    setShowPreviewModal(true);
   };
 
   if (isBackendVerified === false) {
@@ -361,18 +386,19 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
               </span>
             </div>
             
-            <p className="text-[10px] text-gray-600 font-mono text-right">
-              ≈ ₦{totalClientPriceNgn.toLocaleString()} NGN (at ₦{usdToNgnRate}/$)
-            </p>
+
           </div>
 
+          {pricingError && <p className="text-[11px] leading-5 text-red-700 font-lexend">{pricingError}</p>}
+          {pricingSnapshotId && <p className="text-[10px] text-emerald-700 font-lexend">Price recorded · {pricingSnapshotId}</p>}
           <div className="pt-4 flex gap-3">
             <button
               onClick={handleGenerate}
+              disabled={savingPricing}
               className="flex-1 py-3.5 rounded-xl bg-purple-600 hover:bg-purple-600/90 text-gray-900 font-space lowercase text-xs font-bold tracking-wider lowercase transition-all shadow-[0_0_20px_rgba(24,119,242,0.4)] flex items-center justify-center gap-2 active:scale-95"
             >
               <FileText className="w-4 h-4" />
-              <span>Generate Customer PDF</span>
+              <span>{savingPricing ? "Recording verified price…" : "Generate Customer PDF"}</span>
             </button>
 
             <button
