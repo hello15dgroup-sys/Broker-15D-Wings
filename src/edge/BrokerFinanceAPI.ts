@@ -79,14 +79,17 @@ async function resolveBroker(request: Request, env: FinanceEnv) {
 
 async function expireStaleMissionInstructions(admin: any, brokerId: string, missionId: string) {
   const now = new Date().toISOString();
-  const [cryptoResult, bankResult] = await Promise.all([
+  const [cryptoResult, bankResult, claimResult] = await Promise.all([
     admin.from("broker_mission_payment_instructions").update({ instruction_status: "EXPIRED", updated_at: now })
       .eq("broker_id", brokerId).eq("mission_id", missionId).in("instruction_status", ["PROVISIONING","ACTIVE"]).lte("expires_at", now),
     admin.from("broker_mission_bank_payment_instructions").update({ instruction_status: "EXPIRED", updated_at: now })
       .eq("broker_id", brokerId).eq("mission_id", missionId).eq("instruction_status", "ACTIVE").lte("expires_at", now),
+    admin.from("broker_mission_payment_claims").update({ claim_status: "EXPIRED", updated_at: now })
+      .eq("broker_id", brokerId).eq("mission_id", missionId).in("claim_status", ["CLAIMED","PROVISIONING","ACTIVE"]).lte("expires_at", now),
   ]);
   if (cryptoResult.error) throw cryptoResult.error;
   if (bankResult.error) throw bankResult.error;
+  if (claimResult.error) throw claimResult.error;
 }
 
 function safeText(value: unknown, max = 120): string {
@@ -808,15 +811,18 @@ async function handlePricingSnapshot(request: Request, env: FinanceEnv, origin: 
     .eq("id", missionId).eq("broker_id", ctx.brokerId).maybeSingle();
   if (missionError) throw missionError;
   if (!mission) return json(404, { success: false, error: "BROKER_MISSION_NOT_FOUND" }, origin);
-  const [{ data: paidOrActiveCrypto, error: cryptoStateError }, { data: paidOrActiveBank, error: bankStateError }] = await Promise.all([
+  const [{ data: paidOrActiveCrypto, error: cryptoStateError }, { data: paidOrActiveBank, error: bankStateError }, { data: activePaymentClaim, error: paymentClaimError }] = await Promise.all([
     ctx.admin.from("broker_mission_payment_instructions").select("id").eq("broker_id", ctx.brokerId).eq("mission_id", missionId)
       .in("instruction_status", ["PROVISIONING","ACTIVE","PAYMENT_PENDING","PAID","REVIEW_REQUIRED"]).limit(1).maybeSingle(),
     ctx.admin.from("broker_mission_bank_payment_instructions").select("id").eq("broker_id", ctx.brokerId).eq("mission_id", missionId)
       .in("instruction_status", ["ACTIVE","PAYMENT_DECLARED","PAYMENT_PENDING_VERIFICATION","PAID","REVIEW_REQUIRED"]).limit(1).maybeSingle(),
+    ctx.admin.from("broker_mission_payment_claims").select("id").eq("broker_id", ctx.brokerId).eq("mission_id", missionId)
+      .in("claim_status", ["CLAIMED","PROVISIONING","ACTIVE","PAYMENT_PENDING","PAID","REVIEW_REQUIRED"]).limit(1).maybeSingle(),
   ]);
   if (cryptoStateError) throw cryptoStateError;
   if (bankStateError) throw bankStateError;
-  if (paidOrActiveCrypto || paidOrActiveBank) {
+  if (paymentClaimError) throw paymentClaimError;
+  if (paidOrActiveCrypto || paidOrActiveBank || activePaymentClaim) {
     return json(409, { success: false, error: "MISSION_PAYMENT_INSTRUCTION_ALREADY_ACTIVE", message: "A payment instruction already exists for this mission. Resolve, expire or cancel it before issuing a revised quote." }, origin);
   }
   await expireStaleMissionInstructions(ctx.admin, ctx.brokerId, missionId);
