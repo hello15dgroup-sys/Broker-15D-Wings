@@ -240,6 +240,15 @@ async function handleStablecoinAddress(request: Request, env: FinanceEnv, origin
     return json(422, { success: false, error: "BROKER_EMAIL_REQUIRED_FOR_QUIDAX_SUBACCOUNT" }, origin);
   }
 
+  const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  let paymentClaimId = "";
+  try {
+    paymentClaimId = await claimMissionPaymentRail(ctx.admin, ctx.brokerId, missionId, pricingSnapshotId, "STABLECOIN", expiresAt);
+  } catch (claimError) {
+    await ctx.admin.from("broker_financial_account_provisioning_requests").update({ request_status: "FAILED", failure_code: "MISSION_PAYMENT_RAIL_ALREADY_CLAIMED" }).eq("id", requestRow.id);
+    return json(409, { success: false, error: "MISSION_PAYMENT_RAIL_ALREADY_CLAIMED", message: "Another payment method is already active or being provisioned for this mission." }, origin);
+  }
+
   try {
     const quidaxHeaders = { Authorization: `Bearer ${env.QUIDAX_API_SECRET}`, Accept: "application/json", "Content-Type": "application/json" };
     const [{ data: existingCustomerAccount, error: customerLookupError }, { data: priorProvisioning, error: priorProvisioningError }] = await Promise.all([
@@ -297,7 +306,13 @@ async function handleStablecoinAddress(request: Request, env: FinanceEnv, origin
     const accountStatus = walletAddress ? "ACTIVE" : "PROVISIONING";
     const instructionStatus = walletAddress ? "ACTIVE" : "PROVISIONING";
 
-    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    await updateMissionPaymentClaim(ctx.admin, paymentClaimId, instructionStatus);
+    const { error: requestStateError } = await ctx.admin.from("broker_financial_account_provisioning_requests").update({
+      request_status: instructionStatus, provider_request_reference: String(customerId), provider_customer_reference: String(customerId),
+      provider_address_reference: String(addressReference), completed_at: walletAddress ? new Date().toISOString() : null,
+    }).eq("id", requestRow.id);
+    if (requestStateError) throw requestStateError;
+
     const { data: account, error: accountError } = await ctx.admin.from("broker_financial_accounts").insert({
       broker_id: ctx.brokerId, provider_id: provider.id, asset_id: asset.id, network_id: network.id,
       account_kind: "STABLECOIN_COLLECTION", provider_customer_reference: customerId,
@@ -311,7 +326,7 @@ async function handleStablecoinAddress(request: Request, env: FinanceEnv, origin
 
     const { data: instruction, error: instructionError } = await ctx.admin.from("broker_mission_payment_instructions").insert({
       broker_id: ctx.brokerId, mission_id: missionId, pricing_snapshot_id: pricingSnapshotId,
-      provider_id: provider.id, financial_account_id: account.id, provisioning_request_id: requestRow.id, asset_id: asset.id, network_id: network.id,
+      provider_id: provider.id, financial_account_id: account.id, payment_claim_id: paymentClaimId, provisioning_request_id: requestRow.id, asset_id: asset.id,
       country_code: country, provider_customer_reference: customerId, provider_address_reference: addressReference,
       payment_address: walletAddress, destination_tag: addressPayload.data.destination_tag || null,
       expected_amount: quote.client_total, expected_currency_code: currency,
