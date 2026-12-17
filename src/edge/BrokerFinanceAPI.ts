@@ -246,10 +246,7 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.QUIDAX_WEBHOOK_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const digest = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(signedPayload));
   const expected = Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
-  if (expected.length !== signature.length || !crypto.subtle.timingSafeEqual) {
-    // Cloudflare Web Crypto does not expose timingSafeEqual; use a constant-work byte comparison below.
-    if (expected.length !== signature.length) return json(401, { success: false, error: "INVALID_QUIDAX_SIGNATURE" });
-  }
+  if (expected.length !== signature.length) return json(401, { success: false, error: "INVALID_QUIDAX_SIGNATURE" });
   let mismatch = 0;
   for (let i = 0; i < expected.length; i++) mismatch |= expected.charCodeAt(i) ^ signature.charCodeAt(i);
   if (mismatch !== 0) return json(401, { success: false, error: "INVALID_QUIDAX_SIGNATURE" });
