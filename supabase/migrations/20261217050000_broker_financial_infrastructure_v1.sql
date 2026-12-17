@@ -204,6 +204,9 @@ create table if not exists public.broker_mission_bank_payment_instructions (
     check (instruction_status in ('ACTIVE','PAYMENT_DECLARED','PAYMENT_PENDING_VERIFICATION','PAID','EXPIRED','CANCELLED','REVIEW_REQUIRED')),
   destination_snapshot_ciphertext bytea not null,
   destination_display_snapshot jsonb not null default '{}'::jsonb check (jsonb_typeof(destination_display_snapshot) = 'object'),
+  verification_reference text,
+  verified_by_auth_user_id uuid references auth.users(id) on delete set null,
+  verified_at timestamptz,
   expires_at timestamptz not null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -515,6 +518,83 @@ $broker_commission_settle$;
 
 revoke all on function public.broker_settle_commission(uuid,text) from public, anon, authenticated;
 grant execute on function public.broker_settle_commission(uuid,text) to service_role;
+
+create or replace function public.broker_confirm_bank_mission_payment(
+  p_instruction_id uuid,
+  p_verification_reference text,
+  p_verified_by_auth_user_id uuid
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path to 'pg_catalog','public','auth'
+as $broker_bank_payment_confirm$
+declare
+  v_instruction public.broker_mission_bank_payment_instructions%rowtype;
+  v_quote public.broker_pricing_snapshots%rowtype;
+  v_asset_id uuid;
+begin
+  if coalesce(auth.jwt()->>'role','') <> 'service_role' then
+    raise exception 'SERVICE_ROLE_REQUIRED';
+  end if;
+  if nullif(trim(p_verification_reference),'') is null or p_verified_by_auth_user_id is null then
+    raise exception 'BANK_PAYMENT_VERIFICATION_EVIDENCE_REQUIRED';
+  end if;
+
+  select * into v_instruction from public.broker_mission_bank_payment_instructions
+    where id=p_instruction_id for update;
+  if not found then raise exception 'BROKER_BANK_PAYMENT_INSTRUCTION_NOT_FOUND'; end if;
+  if v_instruction.instruction_status='PAID' then
+    return jsonb_build_object('instruction_id',v_instruction.id,'status','PAID');
+  end if;
+  if v_instruction.instruction_status not in ('ACTIVE','PAYMENT_DECLARED','PAYMENT_PENDING_VERIFICATION','EXPIRED','REVIEW_REQUIRED') then
+    raise exception 'BROKER_BANK_PAYMENT_NOT_ELIGIBLE_FOR_VERIFICATION';
+  end if;
+
+  select * into v_quote from public.broker_pricing_snapshots where id=v_instruction.pricing_snapshot_id;
+  if not found or v_quote.broker_id<>v_instruction.broker_id or v_quote.mission_id<>v_instruction.mission_id
+     or v_quote.currency_code<>v_instruction.currency_code or v_quote.client_total<>v_instruction.expected_amount then
+    raise exception 'BROKER_BANK_PAYMENT_QUOTE_MISMATCH';
+  end if;
+  select id into v_asset_id from public.financial_assets
+    where asset_code=v_instruction.currency_code and asset_status='ACTIVE';
+  if v_asset_id is null then raise exception 'BROKER_BANK_PAYMENT_ASSET_NOT_ACTIVE'; end if;
+
+  update public.broker_mission_bank_payment_instructions set
+    instruction_status='PAID',verification_reference=trim(p_verification_reference),
+    verified_by_auth_user_id=p_verified_by_auth_user_id,verified_at=now(),updated_at=now()
+  where id=p_instruction_id;
+
+  insert into public.broker_financial_events
+    (broker_id,mission_id,asset_id,event_type,event_status,amount,currency_code,
+     idempotency_key,verified_at,event_metadata)
+  values
+    (v_instruction.broker_id,v_instruction.mission_id,v_asset_id,'COLLECTION_CONFIRMED','CONFIRMED',
+     v_instruction.expected_amount,v_instruction.currency_code,
+     'broker-bank-collection-confirmed:'||v_instruction.id::text,now(),
+     jsonb_build_object('bank_payment_instruction_id',v_instruction.id,'payment_reference',v_instruction.payment_reference,
+       'verification_reference',trim(p_verification_reference),'verified_by_auth_user_id',p_verified_by_auth_user_id))
+  on conflict (idempotency_key) do nothing;
+
+  if v_quote.markup_amount > 0 then
+    insert into public.broker_financial_events
+      (broker_id,mission_id,asset_id,event_type,event_status,amount,currency_code,
+       idempotency_key,verified_at,event_metadata)
+    values
+      (v_instruction.broker_id,v_instruction.mission_id,v_asset_id,'BROKER_MARKUP_EARNED','CONFIRMED',
+       v_quote.markup_amount,v_quote.currency_code,
+       'broker-bank-markup-earned:'||v_instruction.id::text,now(),
+       jsonb_build_object('pricing_snapshot_id',v_quote.id,'bank_payment_instruction_id',v_instruction.id,
+         'payment_reference',v_instruction.payment_reference,'markup_is_not_withdrawable_until_ledger_settlement',true))
+    on conflict (idempotency_key) do nothing;
+  end if;
+
+  return jsonb_build_object('instruction_id',v_instruction.id,'status','PAID','verification_reference',trim(p_verification_reference));
+end;
+$broker_bank_payment_confirm$;
+
+revoke all on function public.broker_confirm_bank_mission_payment(uuid,text,uuid) from public, anon, authenticated;
+grant execute on function public.broker_confirm_bank_mission_payment(uuid,text,uuid) to service_role;
 
 create or replace view public.broker_wallet_balances as
 select
