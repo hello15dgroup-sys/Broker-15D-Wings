@@ -80,9 +80,17 @@ function safeText(value: unknown, max = 120): string {
   return String(value ?? "").trim().slice(0, max);
 }
 
+function decimalUnits(value: unknown, decimals: number): bigint | null {
+  const raw = String(value ?? "").trim();
+  if (!/^\\d+(\\.\\d+)?$/.test(raw)) return null;
+  const [whole, fraction = ""] = raw.split(".");
+  if (fraction.length > decimals) return null;
+  return BigInt((whole + fraction.padEnd(decimals, "0")) || "0");
+}
+
 async function handleStablecoinAddress(request: Request, env: FinanceEnv, origin: string) {
   if (!env.QUIDAX_API_SECRET) {
-    return json(503, { success: false, error: "QUIDAX_NOT_CONFIGURED", message: "Stablecoin address provisioning is not enabled until Quidax credentials and provider approvals are configured." }, origin);
+    return json(503, { success: false, error: "QUIDAX_NOT_CONFIGURED", message: "Stablecoin collection is not enabled until Quidax credentials and provider approvals are configured." }, origin);
   }
   const ctx = await resolveBroker(request, env);
   if ("error" in ctx) return ctx.error;
@@ -91,10 +99,28 @@ async function handleStablecoinAddress(request: Request, env: FinanceEnv, origin
   const body = await request.json().catch(() => ({})) as Record<string, unknown>;
   const currency = safeText(body.currency, 12).toUpperCase();
   const networkCode = safeText(body.network, 32).toLowerCase();
-  const country = safeText(body.country_code, 2).toUpperCase();
-  if (!/^[A-Z0-9]{2,12}$/.test(currency) || !/^[a-z0-9_-]{2,32}$/.test(networkCode) || !/^[A-Z]{2}$/.test(country)) {
-    return json(400, { success: false, error: "INVALID_STABLECOIN_ROUTE" }, origin);
+  const missionId = safeText(body.mission_id, 64);
+  const pricingSnapshotId = safeText(body.pricing_snapshot_id, 64);
+  if (!/^[A-Z0-9]{2,12}$/.test(currency) || !/^[a-z0-9_-]{2,32}$/.test(networkCode) || !missionId || !pricingSnapshotId) {
+    return json(400, { success: false, error: "MISSION_PAYMENT_DETAILS_REQUIRED" }, origin);
   }
+
+  const [{ data: profile, error: profileError }, { data: mission, error: missionError }, { data: quote, error: quoteError }] = await Promise.all([
+    ctx.admin.from("broker_financial_profiles").select("country_code,kyc_status,aml_status").eq("broker_id", ctx.brokerId).maybeSingle(),
+    ctx.admin.from("missions").select("id,broker_id").eq("id", missionId).eq("broker_id", ctx.brokerId).maybeSingle(),
+    ctx.admin.from("broker_pricing_snapshots").select("id,client_total,currency_code").eq("id", pricingSnapshotId).eq("broker_id", ctx.brokerId).eq("mission_id", missionId).maybeSingle(),
+  ]);
+  if (profileError) throw profileError;
+  if (missionError) throw missionError;
+  if (quoteError) throw quoteError;
+  if (!profile?.country_code || profile.kyc_status !== "VERIFIED" || profile.aml_status !== "CLEAR") {
+    return json(403, { success: false, error: "BROKER_KYC_COUNTRY_NOT_VERIFIED", message: "Stablecoin collection requires a verified broker identity, AML clearance and verified country of operation." }, origin);
+  }
+  if (!mission) return json(404, { success: false, error: "BROKER_MISSION_NOT_FOUND" }, origin);
+  if (!quote || quote.currency_code !== "USD" || Number(quote.client_total) <= 0) {
+    return json(422, { success: false, error: "USD_PRICING_SNAPSHOT_REQUIRED", message: "This stablecoin collection route currently supports USD-denominated mission quotes only. Other quote currencies require a verified FX quote first." }, origin);
+  }
+  const country = String(profile.country_code).toUpperCase();
 
   const { data: provider, error: providerError } = await ctx.admin.from("financial_providers")
     .select("id,operating_status").eq("provider_code", "QUIDAX").maybeSingle();
@@ -104,34 +130,36 @@ async function handleStablecoinAddress(request: Request, env: FinanceEnv, origin
   }
 
   const [{ data: asset, error: assetError }, { data: network, error: networkError }] = await Promise.all([
-    ctx.admin.from("financial_assets").select("id,asset_code,asset_class,asset_status,regulatory_status,enabled_for_deposits")
+    ctx.admin.from("financial_assets").select("id,asset_code,asset_class,asset_status,regulatory_status,enabled_for_deposits,default_decimals")
       .eq("asset_code", currency).maybeSingle(),
     ctx.admin.from("financial_networks").select("id,network_code,network_status")
       .eq("network_code", networkCode).maybeSingle(),
   ]);
   if (assetError) throw assetError;
   if (networkError) throw networkError;
-  if (!asset || asset.asset_class !== "STABLECOIN" || asset.asset_status !== "ACTIVE" ||
-      asset.regulatory_status !== "APPROVED" || !asset.enabled_for_deposits || !network || network.network_status !== "ACTIVE") {
+  if (!asset || !["USDT", "USDC"].includes(currency) || asset.asset_class !== "STABLECOIN" ||
+      asset.asset_status !== "ACTIVE" || asset.regulatory_status !== "APPROVED" ||
+      !asset.enabled_for_deposits || !network || network.network_status !== "ACTIVE") {
     return json(403, { success: false, error: "ASSET_OR_NETWORK_NOT_APPROVED" }, origin);
   }
 
   const { data: pair, error: pairError } = await ctx.admin.from("financial_asset_networks")
-    .select("id,regulatory_status,deposit_enabled,provider_asset_code")
+    .select("id,regulatory_status,deposit_enabled")
     .eq("asset_id", asset.id).eq("network_id", network.id).maybeSingle();
   if (pairError) throw pairError;
   if (!pair || pair.regulatory_status !== "APPROVED" || !pair.deposit_enabled) {
     return json(403, { success: false, error: "ASSET_NETWORK_NOT_APPROVED" }, origin);
   }
 
+  const now = new Date().toISOString();
   const { data: rail, error: railError } = await ctx.admin.from("broker_payment_rail_rules")
     .select("id").eq("country_code", country).eq("asset_id", asset.id).eq("network_id", network.id)
     .eq("provider_id", provider.id).eq("operation", "COLLECTION")
     .eq("rule_status", "APPROVED").eq("enabled", true)
-    .lte("effective_from", new Date().toISOString()).or("effective_until.is.null,effective_until.gt." + new Date().toISOString())
+    .lte("effective_from", now).or("effective_until.is.null,effective_until.gt." + now)
     .maybeSingle();
   if (railError) throw railError;
-  if (!rail) return json(403, { success: false, error: "COUNTRY_ROUTE_NOT_APPROVED", message: "This asset and network are not enabled for collection in the selected country." }, origin);
+  if (!rail) return json(403, { success: false, error: "COUNTRY_ROUTE_NOT_APPROVED", message: "This stablecoin and network are not approved for collection in the broker's verified country." }, origin);
 
   const { data: capabilities, error: capabilityError } = await ctx.admin.from("financial_provider_capabilities")
     .select("capability_code,capability_status,asset_id,network_id,jurisdiction_code")
@@ -139,41 +167,34 @@ async function handleStablecoinAddress(request: Request, env: FinanceEnv, origin
     .in("capability_code", ["CREATE_CUSTOMER", "PROVISION_DEPOSIT_ADDRESS", "PROCESS_STABLECOIN_DEPOSIT"])
     .eq("capability_status", "ENABLED");
   if (capabilityError) throw capabilityError;
-  const capabilityEnabled = (code: string) => (capabilities || []).some((c: any) =>
-    c.capability_code === code &&
-    (c.asset_id === null || c.asset_id === asset.id) &&
-    (c.network_id === null || c.network_id === network.id) &&
-    (c.jurisdiction_code === "GLOBAL" || c.jurisdiction_code === country));
+  const capabilityEnabled = (code: string) => (capabilities || []).some((cap: any) =>
+    cap.capability_code === code &&
+    (cap.asset_id === null || cap.asset_id === asset.id) &&
+    (cap.network_id === null || cap.network_id === network.id) &&
+    (cap.jurisdiction_code === "GLOBAL" || cap.jurisdiction_code === country));
   if (!["CREATE_CUSTOMER", "PROVISION_DEPOSIT_ADDRESS", "PROCESS_STABLECOIN_DEPOSIT"].every(capabilityEnabled)) {
     return json(503, { success: false, error: "QUIDAX_CAPABILITY_NOT_ENABLED" }, origin);
   }
 
-  const idem = `broker:${ctx.brokerId}:asset:${asset.id}:network:${network.id}:country:${country}`;
-  const { data: priorAccount, error: priorError } = await ctx.admin.from("broker_financial_accounts")
-    .select("id,account_status,currency_code,network_id,wallet_address,destination_tag,provider_customer_reference")
-    .eq("broker_id", ctx.brokerId).eq("provider_id", provider.id).eq("asset_id", asset.id)
-    .eq("network_id", network.id).eq("account_kind", "STABLECOIN_COLLECTION").maybeSingle();
+  const idem = `broker:${ctx.brokerId}:mission:${missionId}:quote:${pricingSnapshotId}:asset:${asset.id}:network:${network.id}`;
+  const { data: priorInstruction, error: priorError } = await ctx.admin.from("broker_mission_payment_instructions")
+    .select("id,instruction_status,payment_address,destination_tag,expected_amount,expected_currency_code,expires_at")
+    .eq("idempotency_key", idem).maybeSingle();
   if (priorError) throw priorError;
-  if (priorAccount?.account_status === "ACTIVE" && priorAccount.wallet_address) {
-    return json(200, { success: true, data: priorAccount }, origin);
-  }
+  if (priorInstruction) return json(200, { success: true, data: priorInstruction }, origin);
 
   const { data: requestRow, error: requestError } = await ctx.admin.from("broker_financial_account_provisioning_requests")
     .insert({
       broker_id: ctx.brokerId, provider_id: provider.id, asset_id: asset.id, network_id: network.id,
       account_kind: "STABLECOIN_COLLECTION", currency_code: currency, jurisdiction_code: country,
       idempotency_key: idem, request_status: "QUEUED", created_by: ctx.user.id,
-      request_metadata: { source: "broker_finance_desk" },
+      request_metadata: { source: "broker_mission_payment", mission_id: missionId, pricing_snapshot_id: pricingSnapshotId },
     }).select("id").single();
   if (requestError) {
-    if (requestError.code === "23505") {
-      return json(409, { success: false, error: "PROVISIONING_ALREADY_REQUESTED", message: "A provisioning request already exists. It must be reconciled before another Quidax account is created." }, origin);
-    }
+    if (requestError.code === "23505") return json(409, { success: false, error: "PROVISIONING_ALREADY_REQUESTED", message: "This mission payment instruction is already being provisioned or requires reconciliation." }, origin);
     throw requestError;
   }
 
-  const firstName = safeText(ctx.broker.legal_first_name || ctx.broker.first_name || ctx.broker.company_name || "Broker", 60);
-  const lastName = safeText(ctx.broker.legal_last_name || ctx.broker.last_name || "Account", 60);
   const email = safeText(ctx.broker.email, 180).toLowerCase();
   if (!email || !email.includes("@")) {
     await ctx.admin.from("broker_financial_account_provisioning_requests").update({ request_status: "FAILED", failure_code: "BROKER_EMAIL_MISSING" }).eq("id", requestRow.id);
@@ -192,6 +213,8 @@ async function handleStablecoinAddress(request: Request, env: FinanceEnv, origin
 
     let customerId = existingCustomerAccount?.provider_customer_reference || null;
     if (!customerId) {
+      const firstName = safeText(ctx.broker.legal_first_name || ctx.broker.first_name || ctx.broker.company_name || "Broker", 60);
+      const lastName = safeText(ctx.broker.legal_last_name || ctx.broker.last_name || "Account", 60);
       const customerResponse = await fetch("https://openapi.quidax.io/exchange-open-api/api/v1/users", {
         method: "POST", headers: quidaxHeaders, body: JSON.stringify({ email, first_name: firstName, last_name: lastName }),
       });
@@ -207,36 +230,48 @@ async function handleStablecoinAddress(request: Request, env: FinanceEnv, origin
     const addressResponse = await fetch(addressUrl.toString(), { method: "POST", headers: quidaxHeaders });
     const addressPayload: any = await addressResponse.json().catch(() => ({}));
     const walletAddress = addressPayload?.data?.address;
-    if (!addressResponse.ok || addressPayload?.status !== "success" || !walletAddress) {
+    const addressReference = addressPayload?.data?.id;
+    if (!addressResponse.ok || addressPayload?.status !== "success" || !walletAddress || !addressReference) {
       throw new Error(`QUIDAX_ADDRESS_CREATE_FAILED_${addressResponse.status}`);
     }
 
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
     const { data: account, error: accountError } = await ctx.admin.from("broker_financial_accounts").insert({
       broker_id: ctx.brokerId, provider_id: provider.id, asset_id: asset.id, network_id: network.id,
       account_kind: "STABLECOIN_COLLECTION", provider_customer_reference: customerId,
-      provider_account_reference: addressPayload.data.id || null, provider_wallet_reference: addressPayload.data.id || null,
+      provider_account_reference: addressReference, provider_wallet_reference: addressReference,
       currency_code: currency, account_status: "ACTIVE", wallet_address: walletAddress,
       destination_tag: addressPayload.data.destination_tag || null,
       custody_model: "INDIVIDUAL_SUBACCOUNT", is_default: false,
-      provider_metadata: { provider: "QUIDAX", network: networkCode, address_id: addressPayload.data.id || null },
-    }).select("id,account_status,currency_code,network_id,wallet_address,destination_tag,provider_customer_reference").single();
+      provider_metadata: { provider: "QUIDAX", network: networkCode, mission_id: missionId },
+    }).select("id").single();
     if (accountError) throw accountError;
 
+    const { data: instruction, error: instructionError } = await ctx.admin.from("broker_mission_payment_instructions").insert({
+      broker_id: ctx.brokerId, mission_id: missionId, pricing_snapshot_id: pricingSnapshotId,
+      provider_id: provider.id, financial_account_id: account.id, asset_id: asset.id, network_id: network.id,
+      country_code: country, provider_customer_reference: customerId, provider_address_reference: addressReference,
+      payment_address: walletAddress, destination_tag: addressPayload.data.destination_tag || null,
+      expected_amount: quote.client_total, expected_currency_code: currency,
+      instruction_status: "ACTIVE", idempotency_key: idem, expires_at: expiresAt,
+    }).select("id,instruction_status,payment_address,destination_tag,expected_amount,expected_currency_code,expires_at").single();
+    if (instructionError) throw instructionError;
+
     await ctx.admin.from("broker_financial_account_provisioning_requests").update({
-      request_status: "ACTIVE", provider_request_reference: String(customerId), completed_at: new Date().toISOString(),
+      request_status: "ACTIVE", provider_request_reference: String(addressReference), completed_at: new Date().toISOString(),
     }).eq("id", requestRow.id);
     await ctx.admin.from("broker_access_audit").insert({
       broker_id: ctx.brokerId, actor_auth_user_id: ctx.user.id, subject_auth_user_id: ctx.user.id,
-      team_member_id: ctx.teamMemberId, event_type: "BROKER_STABLECOIN_COLLECTION_ADDRESS_PROVISIONED",
-      event_details: { asset: currency, network: networkCode, country_code: country, account_id: account.id },
+      team_member_id: ctx.teamMemberId, event_type: "BROKER_MISSION_STABLECOIN_INSTRUCTION_CREATED",
+      event_details: { mission_id: missionId, asset: currency, network: networkCode, country_code: country, instruction_id: instruction.id },
     });
-    return json(201, { success: true, data: account }, origin);
+    return json(201, { success: true, data: instruction }, origin);
   } catch (error: any) {
     await ctx.admin.from("broker_financial_account_provisioning_requests").update({
       request_status: "FAILED", failure_code: "QUIDAX_PROVISIONING_FAILED",
       failure_message: String(error?.message || "Provider request failed").slice(0, 180),
     }).eq("id", requestRow.id);
-    return json(502, { success: false, error: "QUIDAX_PROVISIONING_FAILED", message: "The provider did not complete wallet provisioning. The request is held for reconciliation; it will not be retried automatically." }, origin);
+    return json(502, { success: false, error: "QUIDAX_PROVISIONING_FAILED", message: "The provider did not complete the mission payment address. The request is held for reconciliation; it will not be retried automatically." }, origin);
   }
 }
 
