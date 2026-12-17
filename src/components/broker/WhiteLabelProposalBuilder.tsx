@@ -110,7 +110,7 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
   const [stablecoinRoutes, setStablecoinRoutes] = useState<Array<{ currency: string; asset_name: string; network: string; provider: string }>>([]);
   const [selectedStablecoinRoute, setSelectedStablecoinRoute] = useState("");
   const [creatingPaymentInstruction, setCreatingPaymentInstruction] = useState(false);
-  const [paymentInstruction, setPaymentInstruction] = useState<{ id: string; payment_address?: string | null; expected_amount: number; expected_currency_code: string; instruction_status: string; destination_tag?: string | null } | null>(null);
+  const [paymentInstruction, setPaymentInstruction] = useState<{ id: string; payment_address?: string | null; expected_amount: number; expected_currency_code: string; instruction_status: string; expires_at: string; destination_tag?: string | null } | null>(null);
   const [paymentInstructionError, setPaymentInstructionError] = useState("");
   const [bankCollectionDestinations, setBankCollectionDestinations] = useState<Array<{ id: string; bank_name?: string; display_name?: string; masked_identifier: string; currency_code: string }>>([]);
   const [selectedBankDestination, setSelectedBankDestination] = useState("");
@@ -120,6 +120,8 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
 
   const brokerProfitUsd = savedPricing?.markup_amount ?? Math.round((baselineWholesaleCostUsd * markupPercent) / 100);
   const totalClientPriceUsd = savedPricing?.client_total ?? baselineWholesaleCostUsd + brokerProfitUsd;
+  const activeBankInstruction = Boolean(bankPaymentInstruction?.instruction_status === "ACTIVE" && Date.parse(bankPaymentInstruction?.expires_at || "") > Date.now());
+  const activeCryptoInstruction = Boolean(paymentInstruction?.instruction_status === "ACTIVE" && paymentInstruction?.payment_address && Date.parse(paymentInstruction?.expires_at || "") > Date.now());
 
   const fontSpec = GOOGLE_FONTS.find(f => f.name === selectedFont) || GOOGLE_FONTS[0];
 
@@ -584,11 +586,11 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
           {pricingSnapshotId && (
             <div className="pt-2 space-y-2">
               <button type="button" onClick={() => setShowPreviewModal(true)}
-                disabled={!bankPaymentInstruction && !(paymentInstruction?.payment_address && paymentInstruction.instruction_status === "ACTIVE")}
+                disabled={!activeBankInstruction && !activeCryptoInstruction}
                 className="w-full py-3.5 rounded-xl bg-[#1877F2] text-white font-lexend text-xs font-semibold tracking-wide disabled:opacity-40 disabled:cursor-not-allowed">
                 Preview / Print Customer Proposal
               </button>
-              {!bankPaymentInstruction && !(paymentInstruction?.payment_address && paymentInstruction.instruction_status === "ACTIVE") &&
+              {!activeBankInstruction && !activeCryptoInstruction &&
                 <p className="font-lexend text-[10px] text-slate-500 text-center">Issue and verify one mission-specific bank or stablecoin payment instruction before printing the customer proposal.</p>}
             </div>
           )}
