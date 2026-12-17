@@ -358,7 +358,7 @@ async function handleQuidaxWebhook(request: Request, env: FinanceEnv) {
         asset_id: instruction.asset_id, network_id: instruction.network_id,
         event_type: "BROKER_MARKUP_EARNED", event_status: "CONFIRMED",
         amount: Number(quote.markup_amount), currency_code: quote.currency_code,
-        provider_transaction_reference: depositId, idempotency_key: markupIdem,
+        provider_transaction_reference: null, idempotency_key: markupIdem,
         verified_at: new Date().toISOString(),
         event_metadata: { pricing_snapshot_id: quote.id, collection_instruction_id: instruction.id, provider_deposit_id: depositId, client_total: quote.client_total, markup_is_not_withdrawable_until_ledger_settlement: true },
       });
