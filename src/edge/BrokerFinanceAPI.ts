@@ -811,6 +811,7 @@ async function handlePricingSnapshot(request: Request, env: FinanceEnv, origin: 
     .eq("id", missionId).eq("broker_id", ctx.brokerId).maybeSingle();
   if (missionError) throw missionError;
   if (!mission) return json(404, { success: false, error: "BROKER_MISSION_NOT_FOUND" }, origin);
+  await expireStaleMissionInstructions(ctx.admin, ctx.brokerId, missionId);
   const [{ data: paidOrActiveCrypto, error: cryptoStateError }, { data: paidOrActiveBank, error: bankStateError }, { data: activePaymentClaim, error: paymentClaimError }] = await Promise.all([
     ctx.admin.from("broker_mission_payment_instructions").select("id").eq("broker_id", ctx.brokerId).eq("mission_id", missionId)
       .in("instruction_status", ["PROVISIONING","ACTIVE","PAYMENT_PENDING","PAID","REVIEW_REQUIRED"]).limit(1).maybeSingle(),
@@ -825,7 +826,6 @@ async function handlePricingSnapshot(request: Request, env: FinanceEnv, origin: 
   if (paidOrActiveCrypto || paidOrActiveBank || activePaymentClaim) {
     return json(409, { success: false, error: "MISSION_PAYMENT_INSTRUCTION_ALREADY_ACTIVE", message: "A payment instruction already exists for this mission. Resolve, expire or cancel it before issuing a revised quote." }, origin);
   }
-  await expireStaleMissionInstructions(ctx.admin, ctx.brokerId, missionId);
   const grossQuote = Number(mission.gross_operator_quote || 0);
   const fallbackDeposit = Number(mission.upfront_deposit || mission.commitment_activation_fee || 0);
   const fallbackBalance = mission.outstanding_balance !== null && mission.outstanding_balance !== undefined
