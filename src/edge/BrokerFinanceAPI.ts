@@ -412,6 +412,48 @@ export async function handleBrokerFinanceAPI(request: Request, env: FinanceEnv, 
   if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return json(503, { success: false, error: "BROKER_FINANCE_SERVICE_NOT_CONFIGURED" }, origin);
 
   try {
+    if (pathname === "/api/broker/finance/eligible-stablecoin-routes" && request.method === "GET") {
+      const ctx = await resolveBroker(request, env);
+      if ("error" in ctx) return ctx.error;
+      const { data: profile, error: profileError } = await ctx.admin.from("broker_financial_profiles")
+        .select("country_code,kyc_status,aml_status").eq("broker_id", ctx.brokerId).maybeSingle();
+      if (profileError) throw profileError;
+      if (!profile?.country_code || profile.kyc_status !== "VERIFIED" || profile.aml_status !== "CLEAR") {
+        return json(200, { success: true, data: [], eligibility: "BROKER_KYC_COUNTRY_NOT_VERIFIED" }, origin);
+      }
+      const now = new Date().toISOString();
+      const { data: rules, error: rulesError } = await ctx.admin.from("broker_payment_rail_rules")
+        .select("id,asset_id,network_id,provider_id")
+        .eq("country_code", String(profile.country_code).toUpperCase()).eq("operation", "COLLECTION")
+        .eq("rule_status", "APPROVED").eq("enabled", true).lte("effective_from", now)
+        .or("effective_until.is.null,effective_until.gt." + now);
+      if (rulesError) throw rulesError;
+      const routes: any[] = [];
+      for (const rule of rules || []) {
+        const [{ data: asset }, { data: network }, { data: provider }, { data: pair }, { data: caps }] = await Promise.all([
+          ctx.admin.from("financial_assets").select("id,asset_code,display_name,asset_status,regulatory_status,enabled_for_deposits")
+            .eq("id", rule.asset_id).maybeSingle(),
+          ctx.admin.from("financial_networks").select("id,network_code,network_status")
+            .eq("id", rule.network_id).maybeSingle(),
+          ctx.admin.from("financial_providers").select("id,provider_code,display_name,operating_status")
+            .eq("id", rule.provider_id).maybeSingle(),
+          ctx.admin.from("financial_asset_networks").select("regulatory_status,deposit_enabled")
+            .eq("asset_id", rule.asset_id).eq("network_id", rule.network_id).maybeSingle(),
+          ctx.admin.from("financial_provider_capabilities").select("capability_code,capability_status")
+            .eq("provider_id", rule.provider_id).in("capability_code", ["CREATE_CUSTOMER","PROVISION_DEPOSIT_ADDRESS","PROCESS_STABLECOIN_DEPOSIT"])
+            .eq("capability_status", "ENABLED").eq("jurisdiction_code", String(profile.country_code).toUpperCase()),
+        ]);
+        const enabledCaps = new Set((caps || []).map((x: any) => x.capability_code));
+        if (!asset || !["USDT","USDC"].includes(asset.asset_code) || asset.asset_status !== "ACTIVE" ||
+            asset.regulatory_status !== "APPROVED" || !asset.enabled_for_deposits ||
+            !network || network.network_status !== "ACTIVE" ||
+            !pair || pair.regulatory_status !== "APPROVED" || !pair.deposit_enabled ||
+            !provider || provider.provider_code !== "QUIDAX" || provider.operating_status !== "ACTIVE" ||
+            !["CREATE_CUSTOMER","PROVISION_DEPOSIT_ADDRESS","PROCESS_STABLECOIN_DEPOSIT"].every(x => enabledCaps.has(x))) continue;
+        routes.push({ currency: asset.asset_code, asset_name: asset.display_name, network: network.network_code, provider: provider.display_name });
+      }
+      return json(200, { success: true, data: routes, country_code: profile.country_code }, origin);
+    }
     if (pathname === "/api/broker/finance/pricing-snapshot" && request.method === "POST") {
       return await handlePricingSnapshot(request, env, origin);
     }
