@@ -118,6 +118,52 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
   const [bankPaymentInstruction, setBankPaymentInstruction] = useState<any>(null);
   const [bankInstructionError, setBankInstructionError] = useState("");
 
+  useEffect(() => {
+    let cancelled = false;
+    const restoreMissionFinance = async () => {
+      try {
+        const { data: sessionData } = await supabase.auth.getSession();
+        const token = sessionData.session?.access_token;
+        if (!token) return;
+        const headers = { Authorization: `Bearer ${token}` };
+        const [pricingResponse, routesResponse] = await Promise.all([
+          fetch(`/api/broker/finance/mission-pricing?mission_id=${encodeURIComponent(missionId)}`, { headers, cache: "no-store" }),
+          fetch("/api/broker/finance/eligible-stablecoin-routes", { headers, cache: "no-store" }),
+        ]);
+        const pricingPayload = await pricingResponse.json().catch(() => ({}));
+        const routesPayload = await routesResponse.json().catch(() => ({}));
+        if (cancelled) return;
+        if (routesResponse.ok && routesPayload.success && Array.isArray(routesPayload.data)) {
+          setStablecoinRoutes(routesPayload.data);
+        }
+        if (!pricingResponse.ok || !pricingPayload.success || !pricingPayload.data) return;
+        const restored = pricingPayload.data;
+        const snapshot = restored.pricing_snapshot;
+        setPricingSnapshotId(snapshot.id);
+        setMarkupPercent(Number(snapshot.markup_percentage));
+        setSavedPricing({
+          base_cost: Number(snapshot.base_cost), markup_amount: Number(snapshot.markup_amount),
+          platform_fee: Number(snapshot.platform_fee), client_total: Number(snapshot.client_total),
+        });
+        setBankCollectionDestinations(restored.verified_usd_collection_destinations || []);
+        if (restored.verified_usd_collection_destinations?.length) {
+          setSelectedBankDestination(restored.verified_usd_collection_destinations[0].id);
+        }
+        if (restored.bank_payment_instruction) setBankPaymentInstruction(restored.bank_payment_instruction);
+        if (restored.stablecoin_payment_instruction) {
+          setPaymentInstruction(restored.stablecoin_payment_instruction);
+          if (restored.stablecoin_payment_instruction.network_code) {
+            setSelectedStablecoinRoute(`${restored.stablecoin_payment_instruction.expected_currency_code}:${restored.stablecoin_payment_instruction.network_code}`);
+          }
+        }
+      } catch (error) {
+        if (!cancelled) setPricingError(error instanceof Error ? error.message : "Could not restore mission payment details.");
+      }
+    };
+    void restoreMissionFinance();
+    return () => { cancelled = true; };
+  }, [missionId]);
+
   const brokerProfitUsd = savedPricing?.markup_amount ?? Math.round((baselineWholesaleCostUsd * markupPercent) / 100);
   const totalClientPriceUsd = savedPricing?.client_total ?? baselineWholesaleCostUsd + brokerProfitUsd;
   const activeBankInstruction = Boolean(bankPaymentInstruction?.instruction_status === "ACTIVE" && Date.parse(bankPaymentInstruction?.expires_at || "") > Date.now());
