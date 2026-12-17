@@ -606,8 +606,9 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
               </div>
 
               {/* White Label Proposal Document Styled with Selected Font */}
+              <style>{`@media print { body * { visibility: hidden !important; } .proposal-print-area, .proposal-print-area * { visibility: visible !important; } .proposal-print-area { position: absolute !important; left: 0 !important; top: 0 !important; width: 100% !important; box-shadow: none !important; border: 0 !important; } }`}</style>
               <div
-                className="p-6 md:p-8 rounded-2xl bg-white border border-purple-200 space-y-6 text-left shadow-xl relative overflow-hidden"
+                className="proposal-print-area p-6 md:p-8 rounded-2xl bg-white border border-purple-200 space-y-6 text-left shadow-xl relative overflow-hidden"
                 style={{ fontFamily: fontSpec.family }}
               >
                 {/* Proposal Header with Logo */}
@@ -654,12 +655,44 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
                   </span>
                 </div>
 
+                {(bankPaymentInstruction || paymentInstruction) && (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+                    <p className="text-[10px] uppercase tracking-[0.18em] text-slate-500 font-bold">Mission payment instructions</p>
+                    <p className="text-xs text-slate-700">Reference: {bankPaymentInstruction?.payment_reference || missionId}</p>
+                    <p className="text-lg font-bold text-slate-900">
+                      {bankPaymentInstruction ? `${Number(bankPaymentInstruction.expected_amount).toLocaleString()} ${bankPaymentInstruction.currency_code}` : `${Number(paymentInstruction?.expected_amount).toLocaleString()} ${paymentInstruction?.expected_currency_code}`}
+                    </p>
+                    {bankPaymentInstruction && (
+                      <div className="text-xs text-slate-700 space-y-1">
+                        <p>{bankPaymentInstruction.bank_details?.bank_name}</p>
+                        <p>{bankPaymentInstruction.bank_details?.account_name}</p>
+                        <p className="font-mono text-sm">{bankPaymentInstruction.bank_details?.account_number}</p>
+                        <p className="font-mono text-xs pt-1">Transfer reference: {bankPaymentInstruction.payment_reference}</p>
+                      </div>
+                    )}
+                    {paymentInstruction && (
+                      <div className="text-xs text-slate-700 space-y-1">
+                        <p>Stablecoin: {selectedStablecoinRoute.replace(":", " · ")}</p>
+                        <p className="font-mono break-all">{paymentInstruction.payment_address}</p>
+                        {paymentInstruction.destination_tag && <p>Destination tag: {paymentInstruction.destination_tag}</p>}
+                      </div>
+                    )}
+                    <p className="text-[10px] leading-5 text-slate-500">Payment is subject to 15D verification. A transfer receipt, reference or wallet address alone does not confirm settlement.</p>
+                  </div>
+                )}
+                {!bankPaymentInstruction && !paymentInstruction && (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                    <p className="text-[10px] uppercase tracking-[0.18em] text-slate-500 font-bold">Payment instructions</p>
+                    <p className="text-xs text-slate-600 mt-2">A mission-specific payment method has not yet been issued. Do not transfer funds to unverified account details.</p>
+                  </div>
+                )}
+
                 {/* Verification Footer */}
                 <div className="flex items-center gap-3 pt-2 text-[10px] text-gray-600 font-mono border-t border-purple-200">
                   <QrCode className="w-8 h-8 text-purple-600 shrink-0" />
                   <div>
-                    <p className="text-gray-200">Dynamic Security QR: Secure Portal /verify/{missionId}</p>
-                    <p className="text-gray-500">Verified Ground Escrow & Safe Payment Guarantee</p>
+                    <p className="text-gray-700">Mission reference: {missionId}</p>
+                    <p className="text-gray-500">Payment verification is recorded by 15D after independent settlement evidence.</p>
                   </div>
                 </div>
               </div>
@@ -667,18 +700,11 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
               {/* Action Buttons */}
               <div className="flex gap-3">
                 <button
-                  onClick={() => {
-                    const baseOrigin = typeof window !== 'undefined' ? window.location.origin : '';
-                    alert(`Proposal PDF for ${missionId} formatted in "${selectedFont}" generated successfully!
-
-DYNAMIC VERIFICATION:
-A QR code has been embedded into this PDF pointing to: ${baseOrigin}/verify/${missionId}`);
-                    setShowPreviewModal(false);
-                  }}
+                  onClick={() => window.print()}
                   className="flex-1 py-3.5 rounded-xl bg-purple-600 text-gray-900 font-space lowercase text-xs font-bold tracking-wider lowercase hover:bg-purple-600/90 transition-all flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(24,119,242,0.4)]"
                 >
                   <Download className="w-4 h-4" />
-                  <span>Download PDF Document</span>
+                  <span>Print / Save PDF</span>
                 </button>
                 <button
                   onClick={handleCopyLink}
