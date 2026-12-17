@@ -40,7 +40,7 @@ The webhook callback URL is:
 
 Configure that HTTPS URL and the matching webhook signing secret in the Quidax merchant dashboard. The handler validates the `quidax-signature` HMAC, enforces a short timestamp window, maps the payment address to one mission instruction, re-queries the deposit, checks the exact quoted amount, and uses an idempotency key to prevent duplicate financial events.
 
-The integration uses Quidax's sub-account and payment-address APIs. A Quidax sub-account is created once per broker and a fresh deposit address is generated for each mission quote. Quidax may return the address asynchronously; until the `wallet.address.generated` webhook arrives and is mapped to the mission, the instruction stays `PROVISIONING` and the broker UI explicitly says not to send funds. The Worker also checks the selected network against the sub-account wallet's live `networks` list before requesting an address. The code does not assume that the Quidax sub-account custody model is equivalent to a broker-owned bank account; the custody model remains `UNKNOWN` pending the commercial and legal custody arrangement.
+The integration uses Quidax's sub-account and payment-address APIs. A Quidax sub-account is created once per broker and a fresh deposit address is generated for each mission quote. Quidax may return the address asynchronously; until the `wallet.address.generated` webhook arrives and is mapped to the mission, the instruction stays `PROVISIONING` and the broker UI explicitly says not to send funds. The Worker also checks the selected network against the sub-account wallet's live `networks` list before requesting an address. Only one bank or stablecoin collection instruction may be active for a mission at a time; instructions expire after 24 hours, and late or mismatched provider events are routed to review. A deposit must match the quoted amount exactly; partial, excess, late or ambiguous deposits are not automatically settled. The code does not assume that the Quidax sub-account custody model is equivalent to a broker-owned bank account; the custody model remains `UNKNOWN` pending the commercial and legal custody arrangement.
 
 Official Quidax references used for the integration:
 - Sub-account creation: https://docs.quidax.io/reference/create-sub-accounts
@@ -88,7 +88,7 @@ Broker markup is stored in immutable pricing snapshots and separately recorded a
 
 Bank account details submitted by brokers are encrypted before storage and displayed masked in the finance desk. New destinations start as `PENDING`; they are not eligible for mission collection or payout until a trusted verification workflow marks them `VERIFIED`.
 
-A bank mission instruction is unique to its mission, quote and collection destination. It contains a unique payment reference and an encrypted snapshot of the destination details. The service-role-only RPC `broker_confirm_bank_mission_payment` is intended for the authorized Finance Ops/ICC verification path after independent bank settlement evidence has been checked.
+A bank mission instruction is unique to its mission, quote and collection destination. It contains a unique payment reference and an encrypted snapshot of the destination details. Only a country-approved USD bank collection rail can currently be issued from a USD quote. The service-role-only RPC `broker_confirm_bank_mission_payment` is intended for the authorized Finance Ops/ICC verification path after independent bank settlement evidence has been checked.
 
 ## Withdrawals remain disabled
 
