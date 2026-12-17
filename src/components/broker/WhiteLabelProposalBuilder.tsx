@@ -236,6 +236,8 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
 
       const saved = payload.data;
       setPricingSnapshotId(saved.id);
+      setBankPaymentInstruction(null);
+      setPaymentInstruction(null);
       setSavedPricing({ base_cost: Number(saved.base_cost), markup_amount: Number(saved.markup_amount), platform_fee: Number(saved.platform_fee), client_total: Number(saved.client_total) });
       const routesResponse = await fetch("/api/broker/finance/eligible-stablecoin-routes", {
         headers: { Authorization: `Bearer ${token}` }, cache: "no-store",
