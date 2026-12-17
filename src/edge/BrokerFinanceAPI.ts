@@ -544,11 +544,13 @@ async function handlePricingSnapshot(request: Request, env: FinanceEnv, origin: 
     return json(400, { success: false, error: "INVALID_BROKER_PRICING_INPUT" }, origin);
   }
   const { data: mission, error: missionError } = await ctx.admin.from("missions")
-    .select("id,broker_id,gross_operator_quote,operator_quote,platform_fee")
+    .select("id,broker_id,gross_operator_quote,operator_quote,platform_fee,outstanding_balance,upfront_deposit,commitment_activation_fee")
     .eq("id", missionId).eq("broker_id", ctx.brokerId).maybeSingle();
   if (missionError) throw missionError;
   if (!mission) return json(404, { success: false, error: "BROKER_MISSION_NOT_FOUND" }, origin);
-  const baseCost = Number(mission.gross_operator_quote ?? mission.operator_quote ?? 0);
+  const grossQuote = Number(mission.gross_operator_quote || 0);
+  const fallbackDeposit = Number(mission.upfront_deposit ?? mission.commitment_activation_fee ?? 0);
+  const baseCost = grossQuote > 0 ? grossQuote : Number(mission.outstanding_balance || 0) + fallbackDeposit;
   const platformFee = Number(mission.platform_fee ?? 0);
   if (!Number.isFinite(baseCost) || baseCost <= 0 || !Number.isFinite(platformFee) || platformFee < 0) {
     return json(422, { success: false, error: "MISSION_WHOLESALE_COST_NOT_VERIFIED" }, origin);
