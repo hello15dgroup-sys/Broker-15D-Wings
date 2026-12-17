@@ -150,7 +150,7 @@ async function handleStablecoinAddress(request: Request, env: FinanceEnv, origin
   ]);
   if (assetError) throw assetError;
   if (networkError) throw networkError;
-  if (!asset || !["USDT", "USDC"].includes(currency) || asset.asset_class !== "STABLECOIN" ||
+  if (!asset || asset.asset_class !== "STABLECOIN" ||
       asset.asset_status !== "ACTIVE" || asset.regulatory_status !== "APPROVED" ||
       !asset.enabled_for_deposits || !network || network.network_status !== "ACTIVE") {
     return json(403, { success: false, error: "ASSET_OR_NETWORK_NOT_APPROVED" }, origin);
@@ -895,7 +895,7 @@ export async function handleBrokerFinanceAPI(request: Request, env: FinanceEnv, 
             .eq("capability_status", "ENABLED").in("jurisdiction_code", ["GLOBAL", String(profile.country_code).toUpperCase()]),
         ]);
         const enabledCaps = new Set((caps || []).map((x: any) => x.capability_code));
-        if (!asset || !["USDT","USDC"].includes(asset.asset_code) || asset.asset_status !== "ACTIVE" ||
+        if (!asset || asset.asset_class !== "STABLECOIN" || asset.asset_status !== "ACTIVE" ||
             asset.regulatory_status !== "APPROVED" || !asset.enabled_for_deposits ||
             !network || network.network_status !== "ACTIVE" ||
             !pair || pair.regulatory_status !== "APPROVED" || !pair.deposit_enabled ||
