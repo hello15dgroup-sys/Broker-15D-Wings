@@ -120,6 +120,12 @@ export const WhiteLabelProposalBuilder: React.FC<WhiteLabelProposalBuilderProps>
 
   useEffect(() => {
     let cancelled = false;
+    setPricingSnapshotId(null);
+    setSavedPricing(null);
+    setBankPaymentInstruction(null);
+    setPaymentInstruction(null);
+    setBankCollectionDestinations([]);
+    setStablecoinRoutes([]);
     const restoreMissionFinance = async () => {
       try {
         const { data: sessionData } = await supabase.auth.getSession();
