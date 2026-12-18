@@ -5,7 +5,7 @@ export type DocumentIntelligenceBinding = { fetch(request:Request|string,init?:R
 type Env = { SUPABASE_URL:string; SUPABASE_SERVICE_ROLE_KEY:string; OPERATOR_DOCS:PrivateEvidenceBucket; DOCUMENT_INTELLIGENCE?:DocumentIntelligenceBinding; BROKER_PORTAL_ORIGINS?:string; BROKER_COMPLIANCE_SHARED_SECRET?:string };
 const MAX_BYTES=20*1024*1024;
 const ALLOWED=new Set(['application/pdf','image/jpeg','image/png','image/webp','image/heic','image/heif']);
-const REVIEW_PURPOSES=['BROKER_ONBOARDING','BROKER_TEAM_ONBOARDING','PERIODIC_REVERIFICATION','ENHANCED_DUE_DILIGENCE','AUTHORISED_REPRESENTATIVE'];
+const REVIEW_PURPOSES=['BROKER_ONBOARDING','BROKER_TEAM_ONBOARDING','PERIODIC_REVERIFICATION','AUTHORISED_REPRESENTATIVE'];
 const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json','Cache-Control':'no-store'}});
 const adminFor=(env:Env)=>createClient(env.SUPABASE_URL,env.SUPABASE_SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
 async function hash(value:Uint8Array){const d=await crypto.subtle.digest('SHA-256',value);return Array.from(new Uint8Array(d),b=>b.toString(16).padStart(2,'0')).join('');}
