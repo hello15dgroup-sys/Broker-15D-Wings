@@ -3477,7 +3477,7 @@ export default function BrokerPortal() {
                   transition={{ duration: 0.3, ease: "easeInOut" }}
                 >
                   <BrokerMissionIntegrityCard missionId={mission?.id || missionId || ""} />
-                  <BrokerComplianceEvidence />
+                  <BrokerComplianceEvidence accountType={brokerDbRecord?.account_type} />
                 </motion.div>
               )}
 
