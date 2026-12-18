@@ -26,7 +26,7 @@ Uploads are associated with the shared Mission Integrity identity model:
 - `identity_verification_evidence`
 - `identity_verification_audit_events`
 
-The evidence case is set to `PENDING_REVIEW` and `REFER`. The current broker intake path does not yet call the Document Intelligence Worker. It therefore labels extraction `NOT_CONFIGURED` and requires human verification; no automated authenticity or verification claim is made.
+The evidence case is set to `PENDING_REVIEW` and `REFER`. The Broker Worker calls the shared Document Intelligence Worker through the Cloudflare service binding and requires API contract `3.2.0`. It records a limited extraction summary (including masked document-number suffix only), confidence, expected-type checks and unreadable-field warnings. A provider error, contract mismatch or inconclusive extraction remains `PENDING_REVIEW` and is shown to ICC. Regardless of extraction outcome, ICC must inspect the original file and independently verify authenticity, identity, authority and applicable records. AI extraction is assistive, never an approval.
 
 ## ICC bridge
 
@@ -44,7 +44,7 @@ A rejected case remains rejected until a new controlled evidence submission/revi
 
 ## Deployment prerequisites
 
-- The shared Mission Integrity and ICC nonce tables must exist in the connected Supabase project.
+- The shared Mission Integrity and ICC nonce tables must exist in the connected Supabase project. The Broker Worker must have the `DOCUMENT_INTELLIGENCE` service binding to the `document-api` Worker.
 - The existing private R2 bucket binding `OPERATOR_DOCS` must be present.
 - Configure `BROKER_COMPLIANCE_SHARED_SECRET` as a Worker secret.
 - Configure the matching secret and `BROKER_COMPLIANCE_API_URL` on the ICC Worker.
