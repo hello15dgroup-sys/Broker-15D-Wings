@@ -52,6 +52,7 @@ import { DecisionEngineCard } from "../components/broker/DecisionEngineCard";
 import BrokerProtocolGuide from "../components/broker/BrokerProtocolGuide";
 import BrokerFinanceDesk from "../components/broker/BrokerFinanceDesk";
 import BrokerMissionIntegrityCard from "../components/broker/BrokerMissionIntegrityCard";
+import BrokerComplianceEvidence from "../components/broker/BrokerComplianceEvidence";
 import { WhiteLabelProposalBuilder } from "../components/broker/WhiteLabelProposalBuilder";
 import { OperatorOnboardingModal } from "../components/broker/OperatorOnboardingModal";
 import { SystemizedCheckoutEngine } from "../components/broker/SystemizedCheckoutEngine";
@@ -3476,6 +3477,7 @@ export default function BrokerPortal() {
                   transition={{ duration: 0.3, ease: "easeInOut" }}
                 >
                   <BrokerMissionIntegrityCard missionId={mission?.id || missionId || ""} />
+                  <BrokerComplianceEvidence />
                 </motion.div>
               )}
 
