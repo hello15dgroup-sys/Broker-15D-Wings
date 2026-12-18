@@ -1,7 +1,7 @@
 import { ChatDO } from './ChatDO';
 import { createClient } from '@supabase/supabase-js';
 import { handleCommsAPI } from './CommsAPI';
-import { handleBrokerEvidenceUpload, handleBrokerIccEvidence, type PrivateEvidenceBucket } from './BrokerComplianceAPI';
+import { handleBrokerEvidenceUpload, handleBrokerIccEvidence, type DocumentIntelligenceBinding, type PrivateEvidenceBucket } from './BrokerComplianceAPI';
 
 export { ChatDO };
 
@@ -23,6 +23,7 @@ export interface Env {
   GAS_WEBHOOK_URL: string;
   AI: any;
   OPERATOR_DOCS: PrivateEvidenceBucket;
+  DOCUMENT_INTELLIGENCE?: DocumentIntelligenceBinding;
   BROKER_COMPLIANCE_SHARED_SECRET?: string;
 }
 
