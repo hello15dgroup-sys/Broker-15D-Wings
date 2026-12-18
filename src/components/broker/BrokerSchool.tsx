@@ -112,6 +112,7 @@ type Progress = Record<string, { completed: boolean; bestScore: number }>;
 export default function BrokerSchool({ brokerId = "" }: { brokerId?: string }) {
   const storageKey = `15d_broker_school_learning_v1:${brokerId || "account"}`;
   const [progress, setProgress] = useState<Progress>({});
+  const [progressLoaded, setProgressLoaded] = useState(false);
   const [activeModule, setActiveModule] = useState(0);
   const [activeLesson, setActiveLesson] = useState(0);
   const [showQuiz, setShowQuiz] = useState(false);
@@ -124,12 +125,15 @@ export default function BrokerSchool({ brokerId = "" }: { brokerId?: string }) {
       if (saved) setProgress(JSON.parse(saved) as Progress);
     } catch {
       setProgress({});
+    } finally {
+      setProgressLoaded(true);
     }
   }, [storageKey]);
 
   useEffect(() => {
+    if (!progressLoaded) return;
     try { window.localStorage.setItem(storageKey, JSON.stringify(progress)); } catch { /* storage may be unavailable */ }
-  }, [progress, storageKey]);
+  }, [progress, progressLoaded, storageKey]);
 
   const current = modules[activeModule];
   const completedCount = modules.filter((item) => progress[item.id]?.completed).length;
