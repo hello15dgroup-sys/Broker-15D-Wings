@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { AlertCircle, CheckCircle2, FileUp, ShieldCheck } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 
@@ -20,7 +20,7 @@ export default function BrokerComplianceEvidence() {
   const [error,setError]=useState('');
   const [result,setResult]=useState<any>(null);
 
-  async function submit(event:React.FormEvent){
+  async function submit(event:FormEvent){
     event.preventDefault();setError('');setResult(null);
     if(!file){setError('Select a PDF or image before submitting.');return;}
     setBusy(true);
