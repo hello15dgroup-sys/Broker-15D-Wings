@@ -13,7 +13,8 @@ const DOCUMENT_TYPES = [
   ['OTHER_COMPLIANCE','Other compliance evidence'],
 ] as const;
 
-export default function BrokerComplianceEvidence() {
+export default function BrokerComplianceEvidence({ accountType }: { accountType?: string }) {
+  const availableTypes = DOCUMENT_TYPES.filter(([value]) => accountType === 'ORGANIZATION' || !['COMPANY_REGISTRATION','DIRECTOR_OR_UBO_DISCLOSURE'].includes(value));
   const [documentType,setDocumentType]=useState<string>('GOVERNMENT_IDENTITY');
   const [file,setFile]=useState<File|null>(null);
   const [busy,setBusy]=useState(false);
@@ -45,7 +46,7 @@ export default function BrokerComplianceEvidence() {
     {error&&<div className="mt-4 flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700"><AlertCircle className="h-4 w-4"/>{error}</div>}
     {result&&<div className="mt-4 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800"><CheckCircle2 className="mt-0.5 h-4 w-4"/><div><strong>Evidence received by 15D Wings.</strong><p className="mt-1">Case {result.case_id} · {result.status}. Automated document intelligence is not configured for this broker intake path; ICC manual verification is required.</p></div></div>}
     <form onSubmit={submit} className="mt-5 grid gap-4 md:grid-cols-2">
-      <label className="grid gap-2 text-xs font-semibold text-slate-700">Evidence category<select value={documentType} onChange={e=>setDocumentType(e.target.value)} className="rounded-lg border border-slate-200 bg-white px-3 py-3 text-sm">{DOCUMENT_TYPES.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
+      <label className="grid gap-2 text-xs font-semibold text-slate-700">Evidence category<select value={documentType} onChange={e=>setDocumentType(e.target.value)} className="rounded-lg border border-slate-200 bg-white px-3 py-3 text-sm">{availableTypes.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
       <label className="grid gap-2 text-xs font-semibold text-slate-700">Original document (PDF, JPEG, PNG or WEBP)<input id="broker-compliance-file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" onChange={e=>setFile(e.target.files?.[0]||null)} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-normal" required/></label>
       <div className="flex items-center justify-between gap-3 md:col-span-2"><p className="text-[11px] text-slate-500">Maximum 20 MB. Organisation evidence can be submitted by the organisation principal or an active team administrator.</p><button type="submit" disabled={busy||!file} className="inline-flex items-center gap-2 rounded-lg bg-[#1877F2] px-4 py-3 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"><FileUp className="h-4 w-4"/>{busy?'Submitting securely…':'Submit evidence'}</button></div>
     </form>
