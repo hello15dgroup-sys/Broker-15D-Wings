@@ -50,6 +50,7 @@ import { FlightTracker } from "../components/FlightTracker";
 
 import { DecisionEngineCard } from "../components/broker/DecisionEngineCard";
 import BrokerProtocolGuide from "../components/broker/BrokerProtocolGuide";
+import BrokerSchool from "../components/broker/BrokerSchool";
 import BrokerFinanceDesk from "../components/broker/BrokerFinanceDesk";
 import BrokerMissionIntegrityCard from "../components/broker/BrokerMissionIntegrityCard";
 import { WhiteLabelProposalBuilder } from "../components/broker/WhiteLabelProposalBuilder";
@@ -3320,7 +3321,7 @@ export default function BrokerPortal() {
                     onClick={() => setActiveTab("school")}
                     className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-colors whitespace-nowrap cursor-pointer shrink-0 ${
                       activeTab === "school"
-                        ? "bg-[#1877F2] text-white shadow-xs"
+                        ? "bg-[#7C00FF] text-white shadow-xs"
                         : "bg-slate-50 text-slate-700 border border-slate-200 hover:bg-slate-100"
                     }`}
                   >
@@ -3487,7 +3488,7 @@ export default function BrokerPortal() {
                   exit={{ opacity: 0, y: -10 }}
                   transition={{ duration: 0.3, ease: "easeInOut" }}
                 >
-                  <BrokerProtocolGuide mode="page" onComplete={() => setActiveTab("crm_workspace")} />
+                  <BrokerSchool brokerId={brokerDbRecord?.id || ""} />
                 </motion.div>
               )}
 
