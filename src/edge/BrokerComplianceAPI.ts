@@ -8,6 +8,7 @@ const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,
 const adminFor=(env:Env)=>createClient(env.SUPABASE_URL,env.SUPABASE_SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
 async function hash(value:Uint8Array){const d=await crypto.subtle.digest('SHA-256',value);return Array.from(new Uint8Array(d),b=>b.toString(16).padStart(2,'0')).join('');}
 async function sign(secret:string,message:string){const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);const d=await crypto.subtle.sign('HMAC',k,new TextEncoder().encode(message));return Array.from(new Uint8Array(d),b=>b.toString(16).padStart(2,'0')).join('');}
+function constantTimeEqual(a:string,b:string){if(a.length!==b.length)return false;let diff=0;for(let i=0;i<a.length;i++)diff|=a.charCodeAt(i)^b.charCodeAt(i);return diff===0;}
 function safeName(s:string){return s.split(/[\\/]/).pop()?.replace(/[^a-zA-Z0-9._-]/g,'_').replace(/^\.+/,'').slice(0,120)||'evidence.pdf';}
 function magic(b:Uint8Array,m:string){if(m==='application/pdf')return new TextDecoder().decode(b.slice(0,5))==='%PDF-';if(m==='image/jpeg')return b[0]===255&&b[1]===216&&b[2]===255;if(m==='image/png')return b[0]===137&&b[1]===80&&b[2]===78&&b[3]===71;if(m==='image/webp')return new TextDecoder().decode(b.slice(0,4))==='RIFF'&&new TextDecoder().decode(b.slice(8,12))==='WEBP';return false;}
 
@@ -57,7 +58,7 @@ export async function handleBrokerEvidenceUpload(request:Request,env:Env){
 async function verifyIcc(request:Request,env:Env,raw:string,admin:any){
  const secret=env.BROKER_COMPLIANCE_SHARED_SECRET||'';const ts=request.headers.get('x-15d-icc-timestamp')||'';const nonce=request.headers.get('x-15d-icc-nonce')||'';const sig=request.headers.get('x-15d-icc-signature')||'';const seconds=Number(ts);
  if(secret.length<32||!Number.isFinite(seconds)||Math.abs(Date.now()/1000-seconds)>300||!/^[a-f0-9]{32,128}$/i.test(nonce)||!/^[a-f0-9]{64}$/i.test(sig))return false;
- const bodyHash=await hash(new TextEncoder().encode(raw));const expected=await sign(secret,`${ts}\n${nonce}\n${bodyHash}`);if(sig.toLowerCase()!==expected)return false;
+ const bodyHash=await hash(new TextEncoder().encode(raw));const expected=await sign(secret,`${ts}\n${nonce}\n${bodyHash}`);if(!constantTimeEqual(sig.toLowerCase(),expected))return false;
  const {error}=await admin.from('icc_authority_request_nonces').insert({nonce,expires_at:new Date((seconds+600)*1000).toISOString()});return !error;
 }
 export async function handleBrokerIccEvidence(request:Request,env:Env){
