@@ -86,9 +86,9 @@ export async function handleBrokerEvidenceUpload(request:Request,env:Env){
 }
 
 async function verifyIcc(request:Request,env:Env,raw:string,admin:any){
- const secret=env.BROKER_COMPLIANCE_SHARED_SECRET||'';const ts=request.headers.get('x-15d-icc-timestamp')||'';const nonce=request.headers.get('x-15d-icc-nonce')||'';const sig=request.headers.get('x-15d-icc-signature')||'';const seconds=Number(ts);
- if(secret.length<32||!Number.isFinite(seconds)||Math.abs(Date.now()/1000-seconds)>300||!/^[a-f0-9]{32,128}$/i.test(nonce)||!/^[a-f0-9]{64}$/i.test(sig))return false;
- const bodyHash=await hash(new TextEncoder().encode(raw));const expected=await sign(secret,`${ts}\n${nonce}\n${bodyHash}`);if(!constantTimeEqual(sig.toLowerCase(),expected))return false;
+ const secret=env.BROKER_COMPLIANCE_SHARED_SECRET||'';const ts=request.headers.get('x-15d-icc-timestamp')||'';const nonce=request.headers.get('x-15d-icc-nonce')||'';const sig=request.headers.get('x-15d-icc-signature')||'';const actorId=request.headers.get('x-15d-icc-actor')||'';const seconds=Number(ts);
+ if(secret.length<32||!Number.isFinite(seconds)||Math.abs(Date.now()/1000-seconds)>300||!/^[a-f0-9]{32,128}$/i.test(nonce)||!/^[a-f0-9]{64}$/i.test(sig)||!/^[0-9a-f-]{36}$/i.test(actorId))return false;
+ const bodyHash=await hash(new TextEncoder().encode(raw));const expected=await sign(secret,`${ts}\n${nonce}\n${actorId}\n${bodyHash}`);if(!constantTimeEqual(sig.toLowerCase(),expected))return false;
  const {error}=await admin.from('icc_authority_request_nonces').insert({nonce,expires_at:new Date((seconds+600)*1000).toISOString()});return !error;
 }
 export async function handleBrokerIccEvidence(request:Request,env:Env){
