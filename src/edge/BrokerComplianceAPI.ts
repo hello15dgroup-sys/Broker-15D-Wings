@@ -26,7 +26,7 @@ async function brokerContext(request:Request,env:Env){
  const {data:broker,error:be}=await admin.from('brokers').select('id,account_type,full_name,company_name,platform_access_status').eq('id',brokerId).maybeSingle();if(be)throw be;if(!broker||broker.platform_access_status!=='ACTIVE')return {response:json({error:'BROKER_ACCOUNT_SUSPENDED'},403)} as const;
  return {admin,actor,broker,memberId} as const;
 }
-async function analyzeBrokerDocument(env:Env,broker:any,fileBytes:Uint8Array,fileName:string,mimeType:string,documentType:string,caseId:string,evidenceId:string){
+async function analyzeBrokerDocument(env:Env,broker:any,fileBytes:Uint8Array,fileName:string,mimeType:string,documentType:string,caseId:string,evidenceId:string):Promise<Record<string,any>>{
  if(!env.DOCUMENT_INTELLIGENCE)return {extraction_status:'NOT_CONFIGURED',error:'Document Intelligence service binding is not configured.'};
  const form=new FormData();form.append('file',new Blob([fileBytes],{type:mimeType}),fileName);
  form.append('scope','operator');form.append('stakeholder_type','operator');form.append('stakeholder_id',broker.id);form.append('operator_id',broker.id);
