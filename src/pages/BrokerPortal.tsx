@@ -50,6 +50,7 @@ import { FlightTracker } from "../components/FlightTracker";
 
 import { DecisionEngineCard } from "../components/broker/DecisionEngineCard";
 import BrokerProtocolGuide from "../components/broker/BrokerProtocolGuide";
+import BrokerSchool from "../components/broker/BrokerSchool";
 import BrokerFinanceDesk from "../components/broker/BrokerFinanceDesk";
 import BrokerMissionIntegrityCard from "../components/broker/BrokerMissionIntegrityCard";
 import { WhiteLabelProposalBuilder } from "../components/broker/WhiteLabelProposalBuilder";
@@ -3487,7 +3488,7 @@ export default function BrokerPortal() {
                   exit={{ opacity: 0, y: -10 }}
                   transition={{ duration: 0.3, ease: "easeInOut" }}
                 >
-                  <BrokerProtocolGuide mode="page" onComplete={() => setActiveTab("crm_workspace")} />
+                  <BrokerSchool brokerId={brokerDbRecord?.id || ""} />
                 </motion.div>
               )}
 
