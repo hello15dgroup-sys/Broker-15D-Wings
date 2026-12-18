@@ -3321,7 +3321,7 @@ export default function BrokerPortal() {
                     onClick={() => setActiveTab("school")}
                     className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-colors whitespace-nowrap cursor-pointer shrink-0 ${
                       activeTab === "school"
-                        ? "bg-[#1877F2] text-white shadow-xs"
+                        ? "bg-[#7C00FF] text-white shadow-xs"
                         : "bg-slate-50 text-slate-700 border border-slate-200 hover:bg-slate-100"
                     }`}
                   >
