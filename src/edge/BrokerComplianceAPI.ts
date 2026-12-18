@@ -1,7 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 
 export type PrivateEvidenceBucket = { put(key:string,value:Uint8Array,options?:{httpMetadata?:{contentType?:string}}):Promise<unknown>; get(key:string):Promise<{body:ReadableStream;httpMetadata?:{contentType?:string}}|null>; delete(key:string):Promise<void> };
-type DocumentIntelligenceBinding = { fetch(request:Request|string,init?:RequestInit):Promise<Response> };
+export type DocumentIntelligenceBinding = { fetch(request:Request|string,init?:RequestInit):Promise<Response> };
 type Env = { SUPABASE_URL:string; SUPABASE_SERVICE_ROLE_KEY:string; OPERATOR_DOCS:PrivateEvidenceBucket; DOCUMENT_INTELLIGENCE?:DocumentIntelligenceBinding; BROKER_PORTAL_ORIGINS?:string; BROKER_COMPLIANCE_SHARED_SECRET?:string };
 const MAX_BYTES=20*1024*1024;
 const ALLOWED=new Set(['application/pdf','image/jpeg','image/png','image/webp','image/heic','image/heif']);
