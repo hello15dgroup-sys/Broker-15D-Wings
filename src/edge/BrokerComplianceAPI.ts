@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 
-type Env = { SUPABASE_URL:string; SUPABASE_SERVICE_ROLE_KEY:string; OPERATOR_DOCS:R2Bucket; BROKER_PORTAL_ORIGINS?:string; BROKER_COMPLIANCE_SHARED_SECRET?:string };
+export type PrivateEvidenceBucket = { put(key:string,value:Uint8Array,options?:{httpMetadata?:{contentType?:string}}):Promise<unknown>; get(key:string):Promise<{body:ReadableStream;httpMetadata?:{contentType?:string}}|null>; delete(key:string):Promise<void> };
+type Env = { SUPABASE_URL:string; SUPABASE_SERVICE_ROLE_KEY:string; OPERATOR_DOCS:PrivateEvidenceBucket; BROKER_PORTAL_ORIGINS?:string; BROKER_COMPLIANCE_SHARED_SECRET?:string };
 const MAX_BYTES=20*1024*1024;
 const ALLOWED=new Set(['application/pdf','image/jpeg','image/png','image/webp']);
 const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json','Cache-Control':'no-store'}});
@@ -73,7 +74,7 @@ export async function handleBrokerIccEvidence(request:Request,env:Env){
   return json({success:true,queue,count:queue.length});
  }
  const fm=url.pathname.match(/^\/api\/icc\/compliance\/brokers\/evidence\/([0-9a-f-]{36})\/file$/i);
- if(request.method==='GET'&&fm){const {data:e,error}=await admin.from('identity_verification_evidence').select('id,case_id,storage_provider,storage_object_key,content_sha256,metadata,identity_verification_cases!inner(id,broker_id,purpose)').eq('id',fm[1]).maybeSingle();if(error)throw error;if(!e||e.storage_provider!=='CLOUDFLARE_R2'||e.identity_verification_cases?.purpose!=='BROKER_ONBOARDING'||!e.identity_verification_cases?.broker_id)return json({error:'BROKER_EVIDENCE_NOT_FOUND'},404);
+ if(request.method==='GET'&&fm){const {data:e,error}=await admin.from('identity_verification_evidence').select('id,case_id,storage_provider,storage_object_key,content_sha256,metadata,identity_verification_cases!inner(id,broker_id,purpose)').eq('id',fm[1]).maybeSingle();if(error)throw error;if(!e||e.storage_provider!=='CLOUDFLARE_R2'||(Array.isArray(e.identity_verification_cases)?e.identity_verification_cases[0]:e.identity_verification_cases)?.purpose!=='BROKER_ONBOARDING'||!(Array.isArray(e.identity_verification_cases)?e.identity_verification_cases[0]:e.identity_verification_cases)?.broker_id)return json({error:'BROKER_EVIDENCE_NOT_FOUND'},404);
   const object=await env.OPERATOR_DOCS.get(e.storage_object_key);if(!object)return json({error:'BROKER_EVIDENCE_OBJECT_NOT_FOUND'},404);
   const actor=request.headers.get('x-15d-icc-actor')||'ICC';const {error:au}=await admin.from('identity_verification_audit_events').insert({case_id:e.case_id,event_type:'ICC_BROKER_EVIDENCE_VIEWED',actor_type:'ICC_COMPLIANCE',actor_id:actor,previous_status:'PENDING_REVIEW',new_status:'PENDING_REVIEW',evidence_reference:e.id,event_metadata:{sha256:e.content_sha256}});if(au)throw au;
   return new Response(object.body,{headers:{'Content-Type':e.metadata?.mime_type||'application/octet-stream','Content-Disposition':`inline; filename="${safeName(e.metadata?.file_name||'evidence')}"`,'Cache-Control':'private, no-store, max-age=0','X-Content-Type-Options':'nosniff'}});
