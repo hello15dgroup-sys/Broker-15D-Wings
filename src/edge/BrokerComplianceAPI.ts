@@ -1,16 +1,17 @@
 import { createClient } from '@supabase/supabase-js';
 
 export type PrivateEvidenceBucket = { put(key:string,value:Uint8Array,options?:{httpMetadata?:{contentType?:string}}):Promise<unknown>; get(key:string):Promise<{body:ReadableStream;httpMetadata?:{contentType?:string}}|null>; delete(key:string):Promise<void> };
-type Env = { SUPABASE_URL:string; SUPABASE_SERVICE_ROLE_KEY:string; OPERATOR_DOCS:PrivateEvidenceBucket; BROKER_PORTAL_ORIGINS?:string; BROKER_COMPLIANCE_SHARED_SECRET?:string };
+type DocumentIntelligenceBinding = { fetch(request:Request|string,init?:RequestInit):Promise<Response> };
+type Env = { SUPABASE_URL:string; SUPABASE_SERVICE_ROLE_KEY:string; OPERATOR_DOCS:PrivateEvidenceBucket; DOCUMENT_INTELLIGENCE?:DocumentIntelligenceBinding; BROKER_PORTAL_ORIGINS?:string; BROKER_COMPLIANCE_SHARED_SECRET?:string };
 const MAX_BYTES=20*1024*1024;
-const ALLOWED=new Set(['application/pdf','image/jpeg','image/png','image/webp']);
+const ALLOWED=new Set(['application/pdf','image/jpeg','image/png','image/webp','image/heic','image/heif']);
 const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json','Cache-Control':'no-store'}});
 const adminFor=(env:Env)=>createClient(env.SUPABASE_URL,env.SUPABASE_SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
 async function hash(value:Uint8Array){const d=await crypto.subtle.digest('SHA-256',value);return Array.from(new Uint8Array(d),b=>b.toString(16).padStart(2,'0')).join('');}
 async function sign(secret:string,message:string){const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);const d=await crypto.subtle.sign('HMAC',k,new TextEncoder().encode(message));return Array.from(new Uint8Array(d),b=>b.toString(16).padStart(2,'0')).join('');}
 function constantTimeEqual(a:string,b:string){if(a.length!==b.length)return false;let diff=0;for(let i=0;i<a.length;i++)diff|=a.charCodeAt(i)^b.charCodeAt(i);return diff===0;}
 function safeName(s:string){return s.split(/[\\/]/).pop()?.replace(/[^a-zA-Z0-9._-]/g,'_').replace(/^\.+/,'').slice(0,120)||'evidence.pdf';}
-function magic(b:Uint8Array,m:string){if(m==='application/pdf')return new TextDecoder().decode(b.slice(0,5))==='%PDF-';if(m==='image/jpeg')return b[0]===255&&b[1]===216&&b[2]===255;if(m==='image/png')return b[0]===137&&b[1]===80&&b[2]===78&&b[3]===71;if(m==='image/webp')return new TextDecoder().decode(b.slice(0,4))==='RIFF'&&new TextDecoder().decode(b.slice(8,12))==='WEBP';return false;}
+function magic(b:Uint8Array,m:string){if(m==='application/pdf')return new TextDecoder().decode(b.slice(0,5))==='%PDF-';if(m==='image/jpeg')return b[0]===255&&b[1]===216&&b[2]===255;if(m==='image/png')return b[0]===137&&b[1]===80&&b[2]===78&&b[3]===71;if(m==='image/webp')return new TextDecoder().decode(b.slice(0,4))==='RIFF'&&new TextDecoder().decode(b.slice(8,12))==='WEBP';if(m==='image/heic'||m==='image/heif')return b.length>=12&&new TextDecoder().decode(b.slice(4,8))==='ftyp';return false;}
 
 async function brokerContext(request:Request,env:Env){
  const bearer=(request.headers.get('Authorization')||'').match(/^Bearer\s+(.+)$/i)?.[1];
@@ -25,6 +26,25 @@ async function brokerContext(request:Request,env:Env){
  const {data:broker,error:be}=await admin.from('brokers').select('id,account_type,full_name,company_name,platform_access_status').eq('id',brokerId).maybeSingle();if(be)throw be;if(!broker||broker.platform_access_status!=='ACTIVE')return {response:json({error:'BROKER_ACCOUNT_SUSPENDED'},403)} as const;
  return {admin,actor,broker,memberId} as const;
 }
+async function analyzeBrokerDocument(env:Env,broker:any,fileBytes:Uint8Array,fileName:string,mimeType:string,documentType:string,caseId:string,evidenceId:string){
+ if(!env.DOCUMENT_INTELLIGENCE)return {extraction_status:'NOT_CONFIGURED',error:'Document Intelligence service binding is not configured.'};
+ const form=new FormData();form.append('file',new Blob([fileBytes],{type:mimeType}),fileName);
+ form.append('scope','operator');form.append('stakeholder_type','operator');form.append('stakeholder_id',broker.id);form.append('operator_id',broker.id);
+ form.append('workflow','broker_onboarding_upload');form.append('doc_type',documentType);
+ form.append('entered_details',JSON.stringify({operator_name:broker.account_type==='ORGANIZATION'?broker.company_name:broker.full_name}));
+ const requiredFields=documentType==='GOVERNMENT_IDENTITY'?['holder_or_company_name','document_number','issuing_authority']:documentType==='COMPANY_REGISTRATION'?['holder_or_company_name','document_number','issuing_authority']:['holder_or_company_name','document_number'];
+ form.append('validation_context',JSON.stringify({expected_document_type:documentType,required_fields:requiredFields,requires_aviation_document:false,workflow:'broker_onboarding_upload'}));
+ try{
+  const response=await env.DOCUMENT_INTELLIGENCE.fetch(new Request('https://document-api.internal/v1/documents/analyze',{method:'POST',headers:{'X-Request-ID':evidenceId,'Idempotency-Key':`broker:${caseId}:${evidenceId}`},body:form}));
+  const raw=await response.text();let payload:any;try{payload=JSON.parse(raw);}catch{throw new Error(`Document Intelligence returned non-JSON HTTP ${response.status}.`);}
+  if(!response.ok||payload?.success!==true||String(payload?.api_version||'')!=='3.2.0')throw new Error(String(payload?.error||`Document Intelligence contract failed (HTTP ${response.status}, API ${payload?.api_version||'unknown'}).`));
+  const extraction=payload.extraction||{};const fields=extraction.structured_data||{};
+  const pick=(...keys:string[])=>{for(const key of keys){const value=fields[key];if(typeof value==='string'&&value.trim())return value.trim();if(typeof value==='number'&&Number.isFinite(value))return String(value);}return null;};
+  const number=pick('document_number','certificate_number','registration_number','identity_document_number','passport_number','license_number','licence_number');
+  return {provider:'15D_DOCUMENT_INTELLIGENCE',api_version:payload.api_version,extraction_status:String(extraction.status||'INCONCLUSIVE'),confidence:Number(extraction.confidence||0),extracted_document_type:extraction.document_type||null,is_document:typeof extraction.is_document==='boolean'?extraction.is_document:null,is_expected_document_type:typeof extraction.is_expected_document_type==='boolean'?extraction.is_expected_document_type:null,is_aviation_document:typeof extraction.is_aviation_document==='boolean'?extraction.is_aviation_document:null,fields:{holder_or_company_name:pick('person_name','company_name','operator_name','holder_or_company_name','account_holder_name'),issuing_authority:pick('issuing_authority','issuer','authority_issuing_body'),issue_date:pick('issue_date','issued_at','effective_date'),expiry_date:pick('expiry_date','valid_until','expiration_date'),document_number_last_four:number?number.slice(-4):null},unreadable_or_uncertain:Array.isArray(extraction.unreadable_or_uncertain)?extraction.unreadable_or_uncertain.filter((v:any)=>typeof v==='string'):[],freeform_description:typeof extraction.freeform_description==='string'?extraction.freeform_description.slice(0,1200):null};
+ }catch(error){return {provider:'15D_DOCUMENT_INTELLIGENCE',extraction_status:'ERROR',error:error instanceof Error?error.message:'Document Intelligence request failed.'};}
+}
+
 async function ensureCase(admin:any,broker:any,actorId:string){
  const {data:link,error}=await admin.from('identity_subject_links').select('subject_id').eq('entity_type','BROKER').eq('entity_id',broker.id).eq('link_status','ACTIVE').maybeSingle();if(error)throw error;
  let subjectId=link?.subject_id;
@@ -46,12 +66,13 @@ export async function handleBrokerEvidenceUpload(request:Request,env:Env){
  const bytes=new Uint8Array(await file.arrayBuffer());if(!magic(bytes,file.type))return json({error:'DOCUMENT_FILE_CONTENT_MISMATCH'},400);
  const caseId=await ensureCase(ctx.admin,ctx.broker,ctx.actor.id);const digest=await hash(bytes);const name=safeName(file.name);const evidenceId=crypto.randomUUID();const key=`brokers/${ctx.broker.id}/${caseId}/${evidenceId}-${name}`;
  await env.OPERATOR_DOCS.put(key,bytes,{httpMetadata:{contentType:file.type}});
+ const intelligence=await analyzeBrokerDocument(env,ctx.broker,bytes,name,file.type,type,caseId,evidenceId);
  const {error:ev}=await ctx.admin.from('identity_verification_evidence').insert({case_id:caseId,evidence_type:type,storage_provider:'CLOUDFLARE_R2',storage_object_key:key,content_sha256:digest,evidence_status:'RECEIVED',metadata:{file_name:name,mime_type:file.type,file_size:file.size,submitted_by_auth_user_id:ctx.actor.id,extraction_status:'NOT_CONFIGURED'}});
  if(ev){await env.OPERATOR_DOCS.delete(key);throw ev;}
- const now=new Date().toISOString();const {error:up}=await ctx.admin.from('identity_verification_cases').update({status:'PENDING_REVIEW',decision:'REFER',updated_at:now,updated_by_actor_type:'BROKER',updated_by_actor_id:ctx.broker.id,normalized_result:{workflow:'BROKER_DOCUMENT_REVIEW',extraction_status:'NOT_CONFIGURED',document_type:type,validation_reasons:['Broker document intelligence is not configured; ICC manual verification is mandatory.']}}).eq('id',caseId);if(up)throw up;
+ const now=new Date().toISOString();const {error:up}=await ctx.admin.from('identity_verification_cases').update({status:'PENDING_REVIEW',decision:'REFER',updated_at:now,updated_by_actor_type:'BROKER',updated_by_actor_id:ctx.broker.id,normalized_result:{workflow:'BROKER_DOCUMENT_REVIEW',document_type:type,document_intelligence:intelligence,extraction_status:intelligence.extraction_status,validation_reasons:[...(intelligence.extraction_status!=='SUCCESS'?['Automated extraction was unavailable or inconclusive; ICC manual verification is mandatory.']:[]),...(intelligence.is_expected_document_type===false?['Extracted document type does not match the declared category.']:[]),...(typeof intelligence.confidence==='number'&&intelligence.confidence<0.75?['Extraction confidence is below the review threshold.']:[]),'Human verification of document authenticity and authority is mandatory.']}}).eq('id',caseId);if(up)throw up;
  const {error:au}=await ctx.admin.from('identity_verification_audit_events').insert({case_id:caseId,event_type:'BROKER_EVIDENCE_SUBMITTED',actor_type:'BROKER',actor_id:ctx.broker.id,previous_status:'PENDING_REVIEW',new_status:'PENDING_REVIEW',evidence_reference:evidenceId,event_metadata:{evidence_type:type,sha256:digest,file_name:name}});if(au)throw au;
  await ctx.admin.from('broker_access_audit').insert({broker_id:ctx.broker.id,actor_auth_user_id:ctx.actor.id,subject_auth_user_id:ctx.actor.id,team_member_id:ctx.memberId,event_type:'BROKER_COMPLIANCE_EVIDENCE_SUBMITTED',event_details:{evidence_id:evidenceId,case_id:caseId,document_type:type,sha256:digest}});
- return json({success:true,case_id:caseId,evidence_id:evidenceId,status:'PENDING_REVIEW',extraction_status:'NOT_CONFIGURED'},201);
+ return json({success:true,case_id:caseId,evidence_id:evidenceId,status:'PENDING_REVIEW',extraction_status:intelligence.extraction_status},201);
  }catch(e){return json({error:e instanceof Error&&e.message==='BROKER_CANONICAL_IDENTITY_REQUIRED'?e.message:'BROKER_EVIDENCE_UPLOAD_FAILED'},500);}
 }
 
