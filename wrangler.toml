@@ -19,6 +19,10 @@ bucket_name = "15dwings-operator-docs"
 binding = "MISSION_DOCS"
 bucket_name = "15dwings-mission-docs"
 
+[[services]]
+binding = "DOCUMENT_INTELLIGENCE"
+service = "document-api"
+
 [[durable_objects.bindings]]
 name = "CHAT_DO"
 class_name = "ChatDO"

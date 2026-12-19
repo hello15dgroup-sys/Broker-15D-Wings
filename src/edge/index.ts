@@ -1,6 +1,7 @@
 import { ChatDO } from './ChatDO';
 import { createClient } from '@supabase/supabase-js';
 import { handleCommsAPI } from './CommsAPI';
+import { handleBrokerEvidenceUpload, handleBrokerIccEvidence, type DocumentIntelligenceBinding, type PrivateEvidenceBucket } from './BrokerComplianceAPI';
 
 export { ChatDO };
 
@@ -21,6 +22,9 @@ export interface Env {
   CHAT_DO: DurableObjectNamespace;
   GAS_WEBHOOK_URL: string;
   AI: any;
+  OPERATOR_DOCS: PrivateEvidenceBucket;
+  DOCUMENT_INTELLIGENCE?: DocumentIntelligenceBinding;
+  BROKER_COMPLIANCE_SHARED_SECRET?: string;
 }
 
 
@@ -552,6 +556,14 @@ export default {
           "Access-Control-Allow-Headers": "Content-Type, Authorization",
         }
       });
+    }
+
+    if (url.pathname === "/api/broker/compliance/documents" && request.method === "POST") {
+      return handleBrokerEvidenceUpload(request, env);
+    }
+
+    if (url.pathname.startsWith("/api/icc/compliance/brokers/")) {
+      return handleBrokerIccEvidence(request, env);
     }
 
     if (url.pathname === "/api/broker/mission-ticket" && request.method === "POST") {
