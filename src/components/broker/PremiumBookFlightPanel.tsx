@@ -40,7 +40,7 @@ export const PremiumBookFlightPanel: React.FC<PremiumBookFlightPanelProps> = ({ 
   const [notice, setNotice] = useState<Notice | null>(null);
 
   const hoursToDeparture = useMemo(() => departure ? (new Date(departure).getTime() - Date.now()) / 3600000 : null, [departure]);
-  const isUrgent = hoursToDeparture !== null && hoursToDeparture <= 72;
+  const isUrgent = hoursToDeparture !== null && hoursToDeparture < 72;
   const canQuote = Boolean(name.trim() && email.includes("@") && phone.trim() && from.trim().length >= 3 && to.trim().length >= 3 && from.toUpperCase() !== to.toUpperCase() && departure && Number.isFinite(new Date(departure).getTime()) && new Date(departure).getTime() > Date.now() && (!roundTrip || (returnDeparture && new Date(returnDeparture).getTime() > new Date(departure).getTime())));
 
   const manifest = (): ManifestInput => makeStandardManifest({
@@ -230,7 +230,7 @@ export const PremiumBookFlightPanel: React.FC<PremiumBookFlightPanelProps> = ({ 
           ) : (
             <>
               <div className="rounded-2xl border border-purple-100 bg-purple-50/70 p-3">
-                <div className="flex items-center gap-2 text-xs font-bold text-purple-950"><Clock3 className="h-4 w-4" /> {departure && Number.isFinite(hoursToDeparture) ? (isUrgent ? "URGENT BOOKING · 72 HOURS OR LESS" : "STANDARD BOOKING · MORE THAN 72 HOURS") : "CHOOSE A DEPARTURE TIME"}</div>
+                <div className="flex items-center gap-2 text-xs font-bold text-purple-950"><Clock3 className="h-4 w-4" /> {departure && Number.isFinite(hoursToDeparture) ? (isUrgent ? "URGENT BOOKING · LESS THAN 72 HOURS" : "STANDARD BOOKING · MORE THAN 72 HOURS") : "CHOOSE A DEPARTURE TIME"}</div>
                 <p className="mt-1 text-xs leading-relaxed text-purple-900">The app selects the right booking service from the time between now and departure. Urgent requests must pass a free route check before a sourcing request can be created.</p>
               </div>
 
