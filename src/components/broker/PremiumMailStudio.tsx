@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { AlertCircle, CheckCircle2, Eye, FileText, Mail, Plane, RefreshCw, Send, ShieldCheck, UserRound } from "lucide-react";
+import { AlertCircle, CheckCircle2, Eye, Mail, Plane, RefreshCw, Send, ShieldCheck, UserRound } from "lucide-react";
 import { previewPremiumEmail, sendPremiumEmail, type PremiumEmailPreview } from "../../lib/premiumMailer";
 import { BrokerSystemDiagnosticsPanel } from "./BrokerSystemDiagnostics";
 
