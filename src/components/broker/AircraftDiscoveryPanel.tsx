@@ -37,6 +37,10 @@ export const AircraftDiscoveryPanel: React.FC<Props> = ({ category, onCategoryCh
   const [destinationQuery, setDestinationQuery] = useState(to);
   const [originOptions, setOriginOptions] = useState<Airport[]>([]);
   const [destinationOptions, setDestinationOptions] = useState<Airport[]>([]);
+  const [originSearchState, setOriginSearchState] = useState<"idle" | "searching" | "results" | "empty" | "error">("idle");
+  const [destinationSearchState, setDestinationSearchState] = useState<"idle" | "searching" | "results" | "empty" | "error">("idle");
+  const [originSearchError, setOriginSearchError] = useState("");
+  const [destinationSearchError, setDestinationSearchError] = useState("");
   const [origin, setOrigin] = useState<Airport | null>(null);
   const [destination, setDestination] = useState<Airport | null>(null);
   const [aircraftQuery, setAircraftQuery] = useState("");
@@ -58,15 +62,43 @@ export const AircraftDiscoveryPanel: React.FC<Props> = ({ category, onCategoryCh
   }, []);
 
   useEffect(() => {
-    if (originQuery.trim().length < 2) { setOriginOptions([]); return; }
-    let live = true; const timer = window.setTimeout(() => brokerFetch("/api/broker/aircraft/airports?q=" + encodeURIComponent(originQuery.trim()))
-      .then(v => { if (live) setOriginOptions(v.airports || []); }).catch(() => { if (live) setOriginOptions([]); }), 250);
+    const query = originQuery.trim();
+    if (query.length < 2) { setOriginOptions([]); setOriginSearchState("idle"); setOriginSearchError(""); return; }
+    let live = true;
+    setOriginSearchState("searching"); setOriginSearchError("");
+    const timer = window.setTimeout(() => brokerFetch("/api/broker/aircraft/airports?q=" + encodeURIComponent(query))
+      .then(v => {
+        if (!live) return;
+        const airports = Array.isArray(v.airports) ? v.airports : [];
+        setOriginOptions(airports);
+        setOriginSearchState(airports.length ? "results" : "empty");
+      })
+      .catch((error: any) => {
+        if (!live) return;
+        setOriginOptions([]);
+        setOriginSearchError(error?.message || "Airport search failed. Please try again.");
+        setOriginSearchState("error");
+      }), 250);
     return () => { live = false; window.clearTimeout(timer); };
   }, [originQuery]);
   useEffect(() => {
-    if (destinationQuery.trim().length < 2) { setDestinationOptions([]); return; }
-    let live = true; const timer = window.setTimeout(() => brokerFetch("/api/broker/aircraft/airports?q=" + encodeURIComponent(destinationQuery.trim()))
-      .then(v => { if (live) setDestinationOptions(v.airports || []); }).catch(() => { if (live) setDestinationOptions([]); }), 250);
+    const query = destinationQuery.trim();
+    if (query.length < 2) { setDestinationOptions([]); setDestinationSearchState("idle"); setDestinationSearchError(""); return; }
+    let live = true;
+    setDestinationSearchState("searching"); setDestinationSearchError("");
+    const timer = window.setTimeout(() => brokerFetch("/api/broker/aircraft/airports?q=" + encodeURIComponent(query))
+      .then(v => {
+        if (!live) return;
+        const airports = Array.isArray(v.airports) ? v.airports : [];
+        setDestinationOptions(airports);
+        setDestinationSearchState(airports.length ? "results" : "empty");
+      })
+      .catch((error: any) => {
+        if (!live) return;
+        setDestinationOptions([]);
+        setDestinationSearchError(error?.message || "Airport search failed. Please try again.");
+        setDestinationSearchState("error");
+      }), 250);
     return () => { live = false; window.clearTimeout(timer); };
   }, [destinationQuery]);
   useEffect(() => {
