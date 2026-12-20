@@ -61,6 +61,7 @@ import BrokerTeamManagement from "../components/broker/BrokerTeamManagement";
 import { OperationalIntegrityIndex } from "../components/broker/OperationalIntegrityIndex";
 import { BrokerCRMWorkspace } from "../components/broker/BrokerCRMWorkspace";
 import { PremiumBookFlightPanel } from "../components/broker/PremiumBookFlightPanel";
+import BrokerEmptyLegs from "../components/broker/BrokerEmptyLegs";
 import {
   BrokerIOSNavigationDrawer,
   BrokerTabType,
@@ -3044,7 +3045,7 @@ export default function BrokerPortal() {
                     {hasVerifiedOperator ? (
                       <span className="px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-medium flex items-center gap-1.5 shadow-xs">
                         <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                        <span>Fleet & Empty Legs Verified</span>
+                        <span>Fleet Radar Verified</span>
                       </span>
                     ) : (
                       <span className="px-3 py-1.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-xs font-medium flex items-center gap-1.5 shadow-xs">
@@ -3293,6 +3294,17 @@ export default function BrokerPortal() {
                     <Users className="w-3.5 h-3.5" />
                     <span>CRM & Deals</span>
                   </button>
+                  <button
+                    onClick={() => setActiveTab("empty_legs")}
+                    className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-colors whitespace-nowrap cursor-pointer shrink-0 ${
+                      activeTab === "empty_legs"
+                        ? "bg-purple-600 text-white shadow-xs"
+                        : "bg-slate-50 text-slate-700 border border-slate-200 hover:bg-slate-100"
+                    }`}
+                  >
+                    <Plane className="w-3.5 h-3.5" />
+                    <span>Empty Legs</span>
+                  </button>
                   {(!brokerDbRecord?.team_member_id || brokerDbRecord?.team_admin === true) && (
                   <button
                     onClick={() => setActiveTab("wallet")}
@@ -3453,6 +3465,18 @@ export default function BrokerPortal() {
                       );
                     }}
                   />
+                </motion.div>
+              )}
+
+              {activeTab === "empty_legs" && (
+                <motion.div
+                  key="broker-tab-empty_legs"
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -10 }}
+                  transition={{ duration: 0.3, ease: "easeInOut" }}
+                >
+                  <BrokerEmptyLegs />
                 </motion.div>
               )}
 

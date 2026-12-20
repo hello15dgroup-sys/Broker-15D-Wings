@@ -30,6 +30,7 @@ import {
 
 export type BrokerTabType = 
   | 'crm_workspace' 
+  | 'empty_legs'
   | 'proposal_builder' 
   | 'checkout_engine' 
   | 'operational_radar' 
@@ -262,6 +263,22 @@ export const BrokerIOSNavigationDrawer: React.FC<BrokerIOSNavigationDrawerProps>
                     <ChevronRight className="w-4 h-4 text-slate-400" />
                   </button>
 
+                  <button
+                    onClick={() => handleTabClick('empty_legs')}
+                    className={`w-full p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer ${
+                      activeTab === 'empty_legs' ? 'bg-purple-50/80 text-purple-900 font-medium' : 'hover:bg-white text-slate-800'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <Plane className="w-4 h-4 text-purple-600" />
+                      <div>
+                        <span className="text-xs font-medium">Published Empty Legs</span>
+                        <p className="text-[11px] text-slate-500">ICC-approved opportunities to share with clients</p>
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-slate-400" />
+                  </button>
+
                   {showFinanceDesk && (
                   <button
                     onClick={() => handleTabClick('wallet')}
@@ -379,14 +396,14 @@ export const BrokerIOSNavigationDrawer: React.FC<BrokerIOSNavigationDrawerProps>
                       <Radar className="w-4 h-4 text-sky-600" />
                       <div>
                         <div className="flex items-center gap-1.5">
-                          <span className="text-xs font-medium">Live Fleet & Empty Legs</span>
+                          <span className="text-xs font-medium">Live Fleet Radar</span>
                           {!hasVerifiedOperator && (
                             <span className="px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 text-[10px] font-medium flex items-center gap-0.5">
                               <Lock className="w-2.5 h-2.5" /> Locked
                             </span>
                           )}
                         </div>
-                        <p className="text-[11px] text-slate-500">Active flights, fleet network & deals</p>
+                        <p className="text-[11px] text-slate-500">Active flights and operator network</p>
                       </div>
                     </div>
                     <ChevronRight className="w-4 h-4 text-slate-400" />
