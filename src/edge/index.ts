@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import { handleCommsAPI } from './CommsAPI';
 import { handleBrokerMissionLink } from './BrokerMissionLinkAPI';
 import { handleBrokerUrgentBookingProxy } from './BrokerBookingAPI';
+import { handleBrokerAircraftAPI } from './BrokerAircraftAPI';
 import { handleBrokerEvidenceUpload, handleBrokerIccEvidence, type DocumentIntelligenceBinding, type PrivateEvidenceBucket } from './BrokerComplianceAPI';
 
 export { ChatDO };
@@ -571,6 +572,10 @@ export default {
 
     if (url.pathname.startsWith("/api/broker/booking/urgent/")) {
       return handleBrokerUrgentBookingProxy(request, env);
+    }
+
+    if (url.pathname.startsWith("/api/broker/aircraft/")) {
+      return handleBrokerAircraftAPI(request, env);
     }
 
     if (url.pathname === "/api/broker/mission-link" && request.method === "POST") {
