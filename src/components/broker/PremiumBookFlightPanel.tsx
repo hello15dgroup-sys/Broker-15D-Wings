@@ -68,7 +68,7 @@ export const PremiumBookFlightPanel: React.FC<PremiumBookFlightPanelProps> = ({ 
         // before any downstream urgent workflow can expose or persist the code.
         const currentUsage = await brokerBookingApi.aircraftUsage();
         if (Number(currentUsage.remaining ?? 0) <= 0) throw new Error("Your broker account has no mission-code credits remaining.");
-        const issued = await brokerBookingApi.consumeMissionCode(id, { lane: "URGENT", client_email: email.trim() });
+        const issued = await brokerBookingApi.consumeMissionCode(id, { lane: "URGENT" });
         if (issued.usage) setQuoteUsage(issued.usage);
         setUsageRefreshKey(value => value + 1);
         const session = createSessionId();
@@ -181,7 +181,7 @@ export const PremiumBookFlightPanel: React.FC<PremiumBookFlightPanelProps> = ({ 
         const result = await brokerBookingApi.dispatchStandard(payload);
         if (!result.ok || !result.request_id) throw new Error(result.message || result.error || "The booking request was not accepted.");
         // Charge only after the booking service has issued its official mission code.
-        const issued = await brokerBookingApi.consumeMissionCode(result.request_id, { lane: "STANDARD", client_email: email.trim() });
+        const issued = await brokerBookingApi.consumeMissionCode(result.request_id, { lane: "STANDARD" });
         if (issued.usage) setQuoteUsage(issued.usage);
         setUsageRefreshKey(value => value + 1);
         setMissionId(result.request_id);
