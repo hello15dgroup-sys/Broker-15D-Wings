@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from "react";
 import { AlertCircle, CheckCircle2, Clock3, Plane, RefreshCw, ShieldCheck, X } from "lucide-react";
 import { brokerBookingApi, createMissionId, createSessionId, linkMissionToBroker, makeStandardManifest, toOffsetIso } from "../../lib/brokerBookingApi";
-import type { ManifestInput, QuoteRequestPayload } from "../../lib/bookingApi";
+import type { ManifestInput } from "../../lib/bookingApi";
+import { AircraftDiscoveryPanel } from "./AircraftDiscoveryPanel";
 
 interface PremiumBookFlightPanelProps {
   onClose: () => void;
@@ -32,6 +33,10 @@ export const PremiumBookFlightPanel: React.FC<PremiumBookFlightPanelProps> = ({ 
   const [petWeightKg, setPetWeightKg] = useState("0");
   const [luggageInfo, setLuggageInfo] = useState("");
   const [quote, setQuote] = useState<any>(null);
+  const [selectedOrigin, setSelectedOrigin] = useState<any>(null);
+  const [selectedDestination, setSelectedDestination] = useState<any>(null);
+  const [selectedAircraft, setSelectedAircraft] = useState<any>(null);
+  const [quoteUsage, setQuoteUsage] = useState<any>({ used: 0, limit: 30, remaining: 30 });
   const [assessment, setAssessment] = useState<any>(null);
   const [commitResult, setCommitResult] = useState<any>(null);
   const [missionId, setMissionId] = useState("");
@@ -41,7 +46,7 @@ export const PremiumBookFlightPanel: React.FC<PremiumBookFlightPanelProps> = ({ 
 
   const hoursToDeparture = useMemo(() => departure ? (new Date(departure).getTime() - Date.now()) / 3600000 : null, [departure]);
   const isUrgent = hoursToDeparture !== null && hoursToDeparture < 72;
-  const canQuote = Boolean(name.trim() && email.includes("@") && phone.trim() && from.trim().length >= 3 && to.trim().length >= 3 && from.toUpperCase() !== to.toUpperCase() && departure && Number.isFinite(new Date(departure).getTime()) && new Date(departure).getTime() > Date.now() && (!roundTrip || (returnDeparture && new Date(returnDeparture).getTime() > new Date(departure).getTime())));
+  const canQuote = Boolean(name.trim() && email.includes("@") && phone.trim() && from.trim().length >= 3 && to.trim().length >= 3 && from.toUpperCase() !== to.toUpperCase() && selectedOrigin && selectedDestination && departure && Number.isFinite(new Date(departure).getTime()) && new Date(departure).getTime() > Date.now() && (!roundTrip || (returnDeparture && new Date(returnDeparture).getTime() > new Date(departure).getTime())));
 
   const manifest = (): ManifestInput => makeStandardManifest({
     adults: Math.max(1, adults), children: Math.max(0, children), infants: Math.max(0, infants),
@@ -106,16 +111,19 @@ export const PremiumBookFlightPanel: React.FC<PremiumBookFlightPanelProps> = ({ 
         setMissionId(id); setSessionId(session); setQuote(estimate); setAssessment(result);
         setNotice({ ok: result.decision === "GO", text: result.decision === "GO" ? "Good news: the route passed the first feasibility check. You can now commit the sourcing request." : result.summary || "The route needs a review. Read the reason below before proceeding." });
       } else {
-        const payload: QuoteRequestPayload = {
-          aircraft: aircraftCategory,
+        const result = await brokerBookingApi.aircraftEstimate({
+          origin: selectedOrigin,
+          destination: selectedDestination,
+          departure_timestamptz: toOffsetIso(departure),
+          passengers: manifestData.adults + manifestData.children + manifestData.infants,
+          aircraft_category: aircraftCategory,
+          ...(selectedAircraft?.id ? { aircraft_id: selectedAircraft.id } : {}),
+          ...(selectedAircraft?.model ? { aircraft_model: selectedAircraft.model } : {}),
           trip_type: roundTrip ? "ROUND_TRIP" : "ONE_WAY",
-          manifest: manifestData,
-          legs: [{ from: from.trim().toUpperCase(), to: to.trim().toUpperCase(), date: toOffsetIso(departure) }],
-        };
-        const result = await brokerBookingApi.quoteStandard(payload);
-        if (!result.ok || !result.data?.validation?.isValid) throw new Error(result.error || result.data?.validation?.errors?.join(". ") || "The standard booking service could not price this route.");
-        setQuote(result.data);
-        setNotice({ ok: true, text: "Your estimate is ready. Review the details, then submit the booking request." });
+        });
+        setQuote(result);
+        setQuoteUsage(result.usage || quoteUsage);
+        setNotice({ ok: true, text: "Your preliminary aircraft estimate is ready. The final booking service will recheck the route and price when you submit." });
       }
     } catch (error: any) {
       setNotice({ ok: false, text: error?.message || "We could not check this flight. Please review the details and try again." });
@@ -246,13 +254,15 @@ export const PremiumBookFlightPanel: React.FC<PremiumBookFlightPanelProps> = ({ 
               <section className="space-y-3">
                 <h3 className="text-sm font-bold text-slate-950">2. Where and when?</h3>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <label className="space-y-1"><span className="text-xs font-semibold text-slate-700">Leaving from (airport code)</span><input value={from} onChange={e => { setFrom(e.target.value.toUpperCase()); resetResults(); }} maxLength={4} className="w-full rounded-xl border border-slate-200 px-3 py-3 text-base uppercase" placeholder="LOS" /></label>
-                  <label className="space-y-1"><span className="text-xs font-semibold text-slate-700">Flying to (airport code)</span><input value={to} onChange={e => { setTo(e.target.value.toUpperCase()); resetResults(); }} maxLength={4} className="w-full rounded-xl border border-slate-200 px-3 py-3 text-base uppercase" placeholder="LHR" /></label>
+                  
+                  
                   <label className="space-y-1"><span className="text-xs font-semibold text-slate-700">Departure date and time</span><input type="datetime-local" value={departure} onChange={e => { setDeparture(e.target.value); resetResults(); }} className="w-full min-w-0 rounded-xl border border-slate-200 px-3 py-3 text-base" /></label>
                   <label className="space-y-1"><span className="text-xs font-semibold text-slate-700">Return date and time (optional)</span><input type="datetime-local" value={returnDeparture} disabled={!roundTrip} onChange={e => { setReturnDeparture(e.target.value); resetResults(); }} className="w-full min-w-0 rounded-xl border border-slate-200 px-3 py-3 text-base disabled:bg-slate-100" /></label>
                 </div>
                 <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={roundTrip} onChange={e => { setRoundTrip(e.target.checked); resetResults(); }} className="h-4 w-4 accent-purple-600" /> This is a return flight</label>
               </section>
+
+              <AircraftDiscoveryPanel category={aircraftCategory} onCategoryChange={value => { setAircraftCategory(value); resetResults(); }} from={from} to={to} onFromChange={value => { setFrom(value); resetResults(); }} onToChange={value => { setTo(value); resetResults(); }} onAirportChange={(origin, destination) => { setSelectedOrigin(origin); setSelectedDestination(destination); resetResults(); }} onAircraftChange={aircraft => { setSelectedAircraft(aircraft); resetResults(); }} onUsageChange={setQuoteUsage} />
 
               <section className="space-y-3">
                 <h3 className="text-sm font-bold text-slate-950">3. How many people and what type of aircraft?</h3>
@@ -260,7 +270,7 @@ export const PremiumBookFlightPanel: React.FC<PremiumBookFlightPanelProps> = ({ 
                   <label className="space-y-1"><span className="text-xs font-semibold text-slate-700">Adults</span><input type="number" min={1} max={50} value={adults} onChange={e => { setAdults(Number(e.target.value)); resetResults(); }} className="w-full rounded-xl border border-slate-200 px-3 py-3 text-base" /></label>
                   <label className="space-y-1"><span className="text-xs font-semibold text-slate-700">Children</span><input type="number" min={0} max={50} value={children} onChange={e => { setChildren(Number(e.target.value)); resetResults(); }} className="w-full rounded-xl border border-slate-200 px-3 py-3 text-base" /></label>
                   <label className="space-y-1"><span className="text-xs font-semibold text-slate-700">Infants</span><input type="number" min={0} max={50} value={infants} onChange={e => { setInfants(Number(e.target.value)); resetResults(); }} className="w-full rounded-xl border border-slate-200 px-3 py-3 text-base" /></label>
-                  <label className="space-y-1"><span className="text-xs font-semibold text-slate-700">Aircraft size</span><select value={aircraftCategory} onChange={e => { setAircraftCategory(e.target.value); resetResults(); }} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-base"><option value="LIGHT">Light jet</option><option value="MID">Midsize jet</option><option value="HEAVY">Heavy jet</option><option value="ULTRA">Ultra / regional</option></select></label>
+                  
                 </div>
                 <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={hasPets} onChange={e => { setHasPets(e.target.checked); resetResults(); }} className="h-4 w-4 accent-purple-600" /> Travelling with a pet</label>
                 {hasPets && <div className="grid grid-cols-1 gap-3 sm:grid-cols-2"><input value={petDetails} onChange={e => setPetDetails(e.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-3 text-base" placeholder="Pet type and breed" /><input type="number" min={0} value={petWeightKg} onChange={e => setPetWeightKg(e.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-3 text-base" placeholder="Pet weight in kg" /></div>}
@@ -286,8 +296,10 @@ export const PremiumBookFlightPanel: React.FC<PremiumBookFlightPanelProps> = ({ 
                     </>
                   ) : (
                     <>
-                      <div className="grid grid-cols-2 gap-3"><div><span className="text-[11px] text-slate-500">Estimated from</span><strong className="block text-lg text-slate-950">{money(quote.summary?.pricing?.estimateLowerUsd)}</strong></div><div><span className="text-[11px] text-slate-500">Estimated up to</span><strong className="block text-lg text-slate-950">{money(quote.summary?.pricing?.estimateUpperUsd)}</strong></div></div>
-                      <p className="text-xs leading-relaxed text-slate-600">{quote.summary?.pricing?.disclaimer || "This is an estimate, not an operator-confirmed flight price."}</p>
+                      <div className="grid grid-cols-2 gap-3"><div><span className="text-[11px] text-slate-500">Estimated from</span><strong className="block text-lg text-slate-950">{money(quote.estimate_lower)}</strong></div><div><span className="text-[11px] text-slate-500">Estimated up to</span><strong className="block text-lg text-slate-950">{money(quote.estimate_upper)}</strong></div></div>
+                      <div className="grid grid-cols-3 gap-2 rounded-xl bg-white p-3 text-center"><div><strong className="block text-sm text-slate-900">{Number(quote.route?.distance_km || 0).toLocaleString()} km</strong><span className="text-[10px] text-slate-500">Great-circle distance</span></div><div><strong className="block text-sm text-slate-900">{quote.flight_hours || "—"} hrs</strong><span className="text-[10px] text-slate-500">Estimated flight time</span></div><div><strong className="block text-sm text-slate-900">{quote.technical_stops ?? "—"}</strong><span className="text-[10px] text-slate-500">Technical stops</span></div></div>
+                      <p className="text-xs leading-relaxed text-slate-600">{quote.disclaimer || "This is a preliminary broker estimate, not an operator-confirmed flight price."}</p>
+                      <p className="text-[10px] text-violet-700">Quote allowance: {quoteUsage.used} of {quoteUsage.limit} used · {quoteUsage.remaining} remaining.</p>
                     </>
                   )}
                   {missionId && <p className="break-all text-[11px] text-slate-500">Mission reference: {missionId}</p>}
