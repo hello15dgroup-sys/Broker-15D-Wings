@@ -260,17 +260,12 @@ export async function handleCommsAPI(request: Request, env: Env): Promise<Respon
         const recipientName = clean(body.recipientName, 120);
         const recipientEmail = clean(body.recipientEmail, 254).toLowerCase();
         const subject = clean(body.subject, 180);
-        const message = String(body.message ?? "").replace(/\\r\\n?/g, "\\n")
-          .replace(/[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]/g, "").trim().slice(0, 5000);
+        const message = String(body.message ?? "").replace(/\r\n?/g, "\n")
+          .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").trim().slice(0, 5000);
         if (!recipientName || !isEmail(recipientEmail) || !subject || !message) {
           return json(400, { success: false, error: "RECIPIENT_SUBJECT_AND_MESSAGE_REQUIRED" }, origin);
         }
-        const htmlPreview = buildEmailHtml({
-          brokerBrand: actor.brokerBrand,
-          senderName: actor.senderName,
-          subject,
-          message,
-        });
+        const htmlPreview = buildEmailHtml({ brokerBrand: actor.brokerBrand, senderName: actor.senderName, subject, message });
         return json(200, { success: true, recipientName, recipientEmail, subject, htmlPreview, brokerBrand: actor.brokerBrand }, origin);
       }
 
@@ -279,30 +274,13 @@ export async function handleCommsAPI(request: Request, env: Env): Promise<Respon
       const result = await loadMission(actor.admin, actor.brokerId, missionId);
       const mission = result.mission;
       const credentials = result.credentials;
-      const subject = `15D Wings™ Mission Update | ${missionId}`;
+      const subject = "15D Wings™ Mission Update | " + missionId;
       const message = credentials.ready
-        ? `Hello ${mission.clientName},\\n\\nThis is a coordination update about your 15D Wings™ mission ${missionId}.\\n\\nYour mission details are shown below. Operator and aircraft details are included only when independently verified.\\n\\nFor questions, reply to this email and reference ${missionId}.`
-        : `Hello ${mission.clientName},\\n\\nThis is a progress update about your 15D Wings™ mission ${missionId}.\\n\\nYour flight is still being coordinated. Operator and aircraft details are not yet verified, so this message is not a flight confirmation.\\n\\nFor questions, reply to this email and reference ${missionId}.`;
-      const htmlPreview = buildEmailHtml({
-        brokerBrand: actor.brokerBrand,
-        senderName: actor.senderName,
-        subject,
-        message,
-        mission,
-        credentials,
-      });
-      return json(200, {
-        success: true,
-        ...result,
-        brokerBrand: actor.brokerBrand,
-        recipientName: mission.clientName,
-        recipientEmail: mission.clientEmail,
-        subject,
-        message,
-        htmlPreview,
-      }, origin);
+        ? "Hello " + mission.clientName + ",\n\nThis is a coordination update about your 15D Wings™ mission " + missionId + ".\n\nYour mission details are shown below. Operator and aircraft details are included only when independently verified.\n\nFor questions, reply to this email and reference " + missionId + "."
+        : "Hello " + mission.clientName + ",\n\nThis is a progress update about your 15D Wings™ mission " + missionId + ".\n\nYour flight is still being coordinated. Operator and aircraft details are not yet verified, so this message is not a flight confirmation.\n\nFor questions, reply to this email and reference " + missionId + ".";
+      const htmlPreview = buildEmailHtml({ brokerBrand: actor.brokerBrand, senderName: actor.senderName, subject, message, mission, credentials });
+      return json(200, { success: true, ...result, brokerBrand: actor.brokerBrand, recipientName: mission.clientName, recipientEmail: mission.clientEmail, subject, message, htmlPreview }, origin);
     }
-
     if (action !== "send") return json(400, { success: false, error: "UNKNOWN_MAIL_ACTION" }, origin);
     if (!env.GAS_WEBHOOK_URL) return json(503, { success: false, error: "MAIL_PROVIDER_NOT_CONFIGURED" }, origin);
 
