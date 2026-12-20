@@ -600,6 +600,44 @@ export default {
       });
     }
 
+    // Public, non-secret configuration status for the authenticated broker dashboard.
+    // This endpoint exposes only booleans and fixed API base URLs, never secret values.
+    if (url.pathname === "/api/system/config" && request.method === "GET") {
+      const origin = request.headers.get("Origin") || "";
+      const allowedOrigins = (env.BROKER_PORTAL_ORIGINS || "").split(",").map(value => value.trim()).filter(Boolean);
+      const headers = {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Vary": "Origin",
+        ...(allowedOrigins.includes(origin) ? { "Access-Control-Allow-Origin": origin } : {}),
+      };
+      if (!origin || !allowedOrigins.includes(origin)) {
+        return new Response(JSON.stringify({ ok: false, error: "BROKER_PORTAL_ORIGIN_DENIED" }), { status: 403, headers });
+      }
+      const supabaseUrlReady = Boolean(env.SUPABASE_URL);
+      const supabaseKeyReady = Boolean(env.SUPABASE_SERVICE_ROLE_KEY);
+      const mailRelayReady = Boolean(env.GAS_WEBHOOK_URL);
+      const missing: string[] = [];
+      if (!supabaseUrlReady) missing.push("SUPABASE_URL");
+      if (!supabaseKeyReady) missing.push("SUPABASE_SERVICE_ROLE_KEY");
+      const mailMissing = [...missing];
+      if (!mailRelayReady) mailMissing.push("GAS_WEBHOOK_URL");
+      return new Response(JSON.stringify({
+        ok: true,
+        checkedAt: new Date().toISOString(),
+        services: {
+          missionBridge: { ready: supabaseUrlReady && supabaseKeyReady, missing },
+          premiumMailer: {
+            identityReady: supabaseUrlReady && supabaseKeyReady,
+            deliveryReady: supabaseUrlReady && supabaseKeyReady && mailRelayReady,
+            missing: mailMissing,
+          },
+          standardBooking: { configured: true, baseUrl: "https://bookingapi.15dwingsltd.workers.dev" },
+          urgentBooking: { configured: true, baseUrl: "https://urgent.15dwings.com.ng" },
+        },
+      }), { status: 200, headers });
+    }
+
     // Health Check
     if (url.pathname === "/api/health") {
       return new Response(JSON.stringify({ 
