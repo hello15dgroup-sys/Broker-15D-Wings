@@ -6,10 +6,12 @@ assets = { directory = "./dist" }
 [vars]
 BROKER_PORTAL_ORIGINS = "https://broker.15dwings.com.ng"
 VIP_APP_ORIGIN = "https://vip.15dwings.com.ng"
+URGENT_BOOKING_API_URL = "https://urgent.15dwings.com.ng"
 
 # Note: Securely provide the Supabase secrets using wrangler secret put
 # > npx wrangler secret put SUPABASE_URL
 # > npx wrangler secret put SUPABASE_SERVICE_ROLE_KEY
+# > npx wrangler secret put GAS_WEBHOOK_URL
 
 [[r2_buckets]]
 binding = "OPERATOR_DOCS"
