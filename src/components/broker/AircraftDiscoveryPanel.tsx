@@ -37,6 +37,10 @@ export const AircraftDiscoveryPanel: React.FC<Props> = ({ category, onCategoryCh
   const [destinationQuery, setDestinationQuery] = useState(to);
   const [originOptions, setOriginOptions] = useState<Airport[]>([]);
   const [destinationOptions, setDestinationOptions] = useState<Airport[]>([]);
+  const [originSearchState, setOriginSearchState] = useState<"idle" | "searching" | "results" | "empty" | "error">("idle");
+  const [destinationSearchState, setDestinationSearchState] = useState<"idle" | "searching" | "results" | "empty" | "error">("idle");
+  const [originSearchError, setOriginSearchError] = useState("");
+  const [destinationSearchError, setDestinationSearchError] = useState("");
   const [origin, setOrigin] = useState<Airport | null>(null);
   const [destination, setDestination] = useState<Airport | null>(null);
   const [aircraftQuery, setAircraftQuery] = useState("");
@@ -58,17 +62,47 @@ export const AircraftDiscoveryPanel: React.FC<Props> = ({ category, onCategoryCh
   }, []);
 
   useEffect(() => {
-    if (originQuery.trim().length < 2) { setOriginOptions([]); return; }
-    let live = true; const timer = window.setTimeout(() => brokerFetch("/api/broker/aircraft/airports?q=" + encodeURIComponent(originQuery.trim()))
-      .then(v => { if (live) setOriginOptions(v.airports || []); }).catch(() => { if (live) setOriginOptions([]); }), 250);
+    const query = originQuery.trim();
+    if (origin && query === `${origin.code} · ${origin.city}`) { setOriginOptions([]); setOriginSearchState("idle"); setOriginSearchError(""); return; }
+    if (query.length < 2) { setOriginOptions([]); setOriginSearchState("idle"); setOriginSearchError(""); return; }
+    let live = true;
+    setOriginSearchState("searching"); setOriginSearchError("");
+    const timer = window.setTimeout(() => brokerFetch("/api/broker/aircraft/airports?q=" + encodeURIComponent(query))
+      .then(v => {
+        if (!live) return;
+        const airports = Array.isArray(v.airports) ? v.airports : [];
+        setOriginOptions(airports);
+        setOriginSearchState(airports.length ? "results" : "empty");
+      })
+      .catch((error: any) => {
+        if (!live) return;
+        setOriginOptions([]);
+        setOriginSearchError(error?.message || "Airport search failed. Please try again.");
+        setOriginSearchState("error");
+      }), 250);
     return () => { live = false; window.clearTimeout(timer); };
-  }, [originQuery]);
+  }, [originQuery, origin]);
   useEffect(() => {
-    if (destinationQuery.trim().length < 2) { setDestinationOptions([]); return; }
-    let live = true; const timer = window.setTimeout(() => brokerFetch("/api/broker/aircraft/airports?q=" + encodeURIComponent(destinationQuery.trim()))
-      .then(v => { if (live) setDestinationOptions(v.airports || []); }).catch(() => { if (live) setDestinationOptions([]); }), 250);
+    const query = destinationQuery.trim();
+    if (destination && query === `${destination.code} · ${destination.city}`) { setDestinationOptions([]); setDestinationSearchState("idle"); setDestinationSearchError(""); return; }
+    if (query.length < 2) { setDestinationOptions([]); setDestinationSearchState("idle"); setDestinationSearchError(""); return; }
+    let live = true;
+    setDestinationSearchState("searching"); setDestinationSearchError("");
+    const timer = window.setTimeout(() => brokerFetch("/api/broker/aircraft/airports?q=" + encodeURIComponent(query))
+      .then(v => {
+        if (!live) return;
+        const airports = Array.isArray(v.airports) ? v.airports : [];
+        setDestinationOptions(airports);
+        setDestinationSearchState(airports.length ? "results" : "empty");
+      })
+      .catch((error: any) => {
+        if (!live) return;
+        setDestinationOptions([]);
+        setDestinationSearchError(error?.message || "Airport search failed. Please try again.");
+        setDestinationSearchState("error");
+      }), 250);
     return () => { live = false; window.clearTimeout(timer); };
-  }, [destinationQuery]);
+  }, [destinationQuery, destination]);
   useEffect(() => {
     if (aircraftQuery.trim().length < 2) { setAircraftOptions([]); setCatalogueError(""); return; }
     let live = true; const timer = window.setTimeout(() => brokerFetch("/api/broker/aircraft/search?q=" + encodeURIComponent(aircraftQuery.trim()))
@@ -88,12 +122,18 @@ export const AircraftDiscoveryPanel: React.FC<Props> = ({ category, onCategoryCh
       <div className="rounded-2xl bg-violet-50 px-3 py-2 text-right"><p className="text-[10px] font-semibold uppercase tracking-wider text-violet-700">Quote allowance</p><p className="text-lg font-bold text-violet-950">{usage.remaining}<span className="text-xs font-medium text-violet-600"> / {usage.limit}</span></p><p className="text-[10px] text-violet-700">{usageError ? "Allowance status unavailable" : "successful estimates left"}</p></div>
     </div>
     <div className="grid gap-3 sm:grid-cols-2">
-      <label className="relative block"><span className="mb-1.5 block text-xs font-semibold text-slate-700">From · airport or city</span><span className="flex items-center gap-2 rounded-xl border border-slate-200 px-3"><MapPin className="h-4 w-4 text-violet-600"/><input value={originQuery} onChange={e => { setOriginQuery(e.target.value); setOrigin(null); onAirportChange(null, destination); }} className="w-full min-w-0 py-3 text-base outline-none" placeholder="Search Lagos, LOS…" /></span>
-        {originOptions.length > 0 && <div className="absolute z-30 mt-1 max-h-56 w-full overflow-auto rounded-xl border border-slate-200 bg-white p-1 shadow-xl">{originOptions.map(a => <button type="button" key={a.code} onClick={() => chooseOrigin(a)} className="flex w-full items-start gap-2 rounded-lg p-2 text-left hover:bg-violet-50"><strong className="w-10 text-sm text-violet-700">{a.code}</strong><span className="min-w-0"><span className="block text-sm font-semibold text-slate-900">{a.name}</span><span className="block text-xs text-slate-500">{a.city}, {a.country}</span></span></button>)}</div>}
-      </label>
-      <label className="relative block"><span className="mb-1.5 block text-xs font-semibold text-slate-700">To · airport or city</span><span className="flex items-center gap-2 rounded-xl border border-slate-200 px-3"><MapPin className="h-4 w-4 text-violet-600"/><input value={destinationQuery} onChange={e => { setDestinationQuery(e.target.value); setDestination(null); onAirportChange(origin, null); }} className="w-full min-w-0 py-3 text-base outline-none" placeholder="Search London, LHR…" /></span>
-        {destinationOptions.length > 0 && <div className="absolute z-30 mt-1 max-h-56 w-full overflow-auto rounded-xl border border-slate-200 bg-white p-1 shadow-xl">{destinationOptions.map(a => <button type="button" key={a.code} onClick={() => chooseDestination(a)} className="flex w-full items-start gap-2 rounded-lg p-2 text-left hover:bg-violet-50"><strong className="w-10 text-sm text-violet-700">{a.code}</strong><span className="min-w-0"><span className="block text-sm font-semibold text-slate-900">{a.name}</span><span className="block text-xs text-slate-500">{a.city}, {a.country}</span></span></button>)}</div>}
-      </label>
+      <div className="relative min-w-0"><label htmlFor="broker-origin-airport" className="mb-1.5 block text-xs font-semibold text-slate-700">From · airport or city</label><div className="flex items-center gap-2 rounded-xl border border-slate-200 px-3"><MapPin className="h-4 w-4 shrink-0 text-violet-600"/><input id="broker-origin-airport" autoComplete="off" role="combobox" aria-autocomplete="list" aria-expanded={originOptions.length > 0} value={originQuery} onChange={e => { setOriginQuery(e.target.value); setOrigin(null); onAirportChange(null, destination); }} className="w-full min-w-0 py-3 text-base outline-none" placeholder="Search Lagos, LOS…" /></div>
+        {originSearchState === "searching" && <p className="mt-1.5 flex items-center gap-1.5 text-xs text-violet-700"><Loader2 className="h-3.5 w-3.5 animate-spin"/>Searching airports…</p>}
+        {originSearchState === "empty" && <p className="mt-1.5 text-xs text-slate-500">No airports found. Try a city name or IATA code.</p>}
+        {originSearchState === "error" && <p role="alert" className="mt-1.5 text-xs text-rose-700">Airport search failed: {originSearchError}</p>}
+        {originOptions.length > 0 && <div role="listbox" className="absolute left-0 right-0 z-40 mt-1 max-h-60 overflow-auto rounded-xl border border-slate-200 bg-white p-1 shadow-xl">{originOptions.map(a => <button type="button" role="option" aria-selected={origin?.code === a.code} key={a.code} onClick={() => chooseOrigin(a)} className="flex w-full items-start gap-2 rounded-lg p-3 text-left hover:bg-violet-50 focus:bg-violet-50 focus:outline-none"><strong className="w-10 shrink-0 text-sm text-violet-700">{a.code}</strong><span className="min-w-0"><span className="block text-sm font-semibold text-slate-900">{a.name}</span><span className="block text-xs text-slate-500">{a.city}, {a.country}</span></span></button>)}</div>}
+      </div>
+      <div className="relative min-w-0"><label htmlFor="broker-destination-airport" className="mb-1.5 block text-xs font-semibold text-slate-700">To · airport or city</label><div className="flex items-center gap-2 rounded-xl border border-slate-200 px-3"><MapPin className="h-4 w-4 shrink-0 text-violet-600"/><input id="broker-destination-airport" autoComplete="off" role="combobox" aria-autocomplete="list" aria-expanded={destinationOptions.length > 0} value={destinationQuery} onChange={e => { setDestinationQuery(e.target.value); setDestination(null); onAirportChange(origin, null); }} className="w-full min-w-0 py-3 text-base outline-none" placeholder="Search London, LHR…" /></div>
+        {destinationSearchState === "searching" && <p className="mt-1.5 flex items-center gap-1.5 text-xs text-violet-700"><Loader2 className="h-3.5 w-3.5 animate-spin"/>Searching airports…</p>}
+        {destinationSearchState === "empty" && <p className="mt-1.5 text-xs text-slate-500">No airports found. Try a city name or IATA code.</p>}
+        {destinationSearchState === "error" && <p role="alert" className="mt-1.5 text-xs text-rose-700">Airport search failed: {destinationSearchError}</p>}
+        {destinationOptions.length > 0 && <div role="listbox" className="absolute left-0 right-0 z-40 mt-1 max-h-60 overflow-auto rounded-xl border border-slate-200 bg-white p-1 shadow-xl">{destinationOptions.map(a => <button type="button" role="option" aria-selected={destination?.code === a.code} key={a.code} onClick={() => chooseDestination(a)} className="flex w-full items-start gap-2 rounded-lg p-3 text-left hover:bg-violet-50 focus:bg-violet-50 focus:outline-none"><strong className="w-10 shrink-0 text-sm text-violet-700">{a.code}</strong><span className="min-w-0"><span className="block text-sm font-semibold text-slate-900">{a.name}</span><span className="block text-xs text-slate-500">{a.city}, {a.country}</span></span></button>)}</div>}
+      </div>
     </div>
     <div><div className="mb-2 flex items-center justify-between gap-2"><div><p className="text-sm font-bold text-slate-900">Choose an aircraft class</p><p className="text-[11px] text-slate-500">Examples help you compare. Live availability is checked separately.</p></div><span className="text-[10px] text-slate-400">4 classes</span></div>
       <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">{classes.map(c => <button type="button" key={c.id} onClick={() => { onCategoryChange(c.id); setSelectedAircraft(null); onAircraftChange(null); }} className={`overflow-hidden rounded-2xl border text-left transition ${category === c.id ? "border-violet-600 ring-2 ring-violet-100" : "border-slate-200 hover:border-violet-300"}`}><img src={c.image} alt={c.title} loading="lazy" className="h-24 w-full object-cover sm:h-28"/><span className="block p-2.5"><strong className="block text-xs text-slate-900">{c.title}</strong><span className="mt-0.5 block text-[10px] text-slate-500">{c.seats} passengers</span></span></button>)}</div>
