@@ -41,7 +41,7 @@ export const PremiumBookFlightPanel: React.FC<PremiumBookFlightPanelProps> = ({ 
 
   const hoursToDeparture = useMemo(() => departure ? (new Date(departure).getTime() - Date.now()) / 3600000 : null, [departure]);
   const isUrgent = hoursToDeparture !== null && hoursToDeparture <= 72;
-  const canQuote = Boolean(name.trim() && email.includes("@") && phone.trim() && from.trim().length >= 3 && to.trim().length >= 3 && from.toUpperCase() !== to.toUpperCase() && departure && Number.isFinite(new Date(departure).getTime()) && (!roundTrip || returnDeparture));
+  const canQuote = Boolean(name.trim() && email.includes("@") && phone.trim() && from.trim().length >= 3 && to.trim().length >= 3 && from.toUpperCase() !== to.toUpperCase() && departure && Number.isFinite(new Date(departure).getTime()) && new Date(departure).getTime() > Date.now() && (!roundTrip || (returnDeparture && new Date(returnDeparture).getTime() > new Date(departure).getTime())));
 
   const manifest = (): ManifestInput => makeStandardManifest({
     adults: Math.max(1, adults), children: Math.max(0, children), infants: Math.max(0, infants),
@@ -61,15 +61,24 @@ export const PremiumBookFlightPanel: React.FC<PremiumBookFlightPanelProps> = ({ 
         const session = createSessionId();
         const departureIso = toOffsetIso(departure);
         const returnIso = roundTrip ? toOffsetIso(returnDeparture) : undefined;
+        const [originLookup, destinationLookup] = await Promise.all([
+          brokerBookingApi.urgentAirportSearch(from.trim().toUpperCase()),
+          brokerBookingApi.urgentAirportSearch(to.trim().toUpperCase()),
+        ]);
+        const originAirport = (originLookup.airports || []).find((airport: any) => String(airport.code).toUpperCase() === from.trim().toUpperCase()) || (originLookup.airports || [])[0];
+        const destinationAirport = (destinationLookup.airports || []).find((airport: any) => String(airport.code).toUpperCase() === to.trim().toUpperCase()) || (destinationLookup.airports || [])[0];
+        if (!originAirport || !destinationAirport) throw new Error("We could not find one of those airports. Check the airport codes and try again.");
         const legs = [{
-          from: from.trim().toUpperCase(),
-          to: to.trim().toUpperCase(),
+          from: String(originAirport.code).toUpperCase(),
+          to: String(destinationAirport.code).toUpperCase(),
           departure_timestamptz: departureIso,
           ...(returnIso ? { return_timestamptz: returnIso } : {}),
           date: new Date(departure).toLocaleString(),
           time: departureIso.slice(11),
-          fromFull: from.trim().toUpperCase(),
-          toFull: to.trim().toUpperCase(),
+          fromFull: originAirport.name,
+          toFull: destinationAirport.name,
+          origin: originAirport,
+          destination: destinationAirport,
         }];
         const estimate = await brokerBookingApi.urgentEstimate({ aircraftCategory, isRoundTrip: roundTrip, legs });
         const result = await brokerBookingApi.urgentSuitability({
@@ -154,13 +163,17 @@ export const PremiumBookFlightPanel: React.FC<PremiumBookFlightPanelProps> = ({ 
         };
         const result = await brokerBookingApi.dispatchStandard(payload);
         if (!result.ok || !result.request_id) throw new Error(result.message || result.error || "The booking request was not accepted.");
-        let linkMessage = "Mission linking is still processing.";
+        setMissionId(result.request_id);
+        let linked = false;
         try {
-          const linked = await linkMissionToBroker(result.request_id);
-          linkMessage = linked.linked ? "The mission is linked to your broker account." : linkMessage;
-        } catch { /* Preserve the booking reference and surface link status. */ }
-        setNotice({ ok: true, text: `Booking request ${result.request_id} was received. ${linkMessage}` });
-        onSuccess?.(result.request_id);
+          const linkResult = await linkMissionToBroker(result.request_id);
+          linked = linkResult.linked === true;
+        } catch { /* The accepted booking remains visible and can be linked again. */ }
+        setCommitResult({ requestId: result.request_id, linkPending: !linked });
+        setNotice({ ok: true, text: linked
+          ? `Booking request ${result.request_id} was received and linked to your broker account.`
+          : `Booking request ${result.request_id} was received. The mission record is still arriving; retry the broker link below.` });
+        if (linked) onSuccess?.(result.request_id);
       }
     } catch (error: any) {
       setNotice({ ok: false, text: error?.message || "We could not submit this booking request." });
@@ -278,9 +291,10 @@ export const PremiumBookFlightPanel: React.FC<PremiumBookFlightPanelProps> = ({ 
                     </>
                   )}
                   {missionId && <p className="break-all text-[11px] text-slate-500">Mission reference: {missionId}</p>}
-                  {!isUrgent && <button type="button" onClick={handleSubmit} disabled={loading} className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-slate-950 px-5 py-3.5 text-sm font-bold text-white hover:bg-purple-700 disabled:opacity-50">{loading ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Plane className="h-4 w-4" />} Submit booking request</button>}
+                  {!isUrgent && !commitResult && <button type="button" onClick={handleSubmit} disabled={loading} className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-slate-950 px-5 py-3.5 text-sm font-bold text-white hover:bg-purple-700 disabled:opacity-50">{loading ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Plane className="h-4 w-4" />} Submit booking request</button>}
+                  {!isUrgent && commitResult?.linkPending && <div className="rounded-xl border border-amber-200 bg-amber-50 p-3"><p className="text-xs text-amber-900">Booking accepted: {commitResult.requestId}. The mission record is still arriving.</p><button type="button" onClick={async () => { setLoading(true); try { const linked = await linkMissionToBroker(commitResult.requestId); if (linked.linked) { setCommitResult((value: any) => ({ ...value, linkPending: false })); setNotice({ ok: true, text: "Mission linked to your broker account." }); onSuccess?.(commitResult.requestId); } else setNotice({ ok: false, text: "The mission record has not appeared yet. Retry shortly." }); } catch (error: any) { setNotice({ ok: false, text: error?.message || "Mission link is still pending." }); } finally { setLoading(false); } }} disabled={loading} className="mt-2 rounded-lg bg-amber-900 px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50">Retry mission link</button></div>}
                   {isUrgent && assessment?.decision === "GO" && !commitResult && <button type="button" onClick={handleSubmit} disabled={loading} className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-slate-950 px-5 py-3.5 text-sm font-bold text-white hover:bg-purple-700 disabled:opacity-50">{loading ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Plane className="h-4 w-4" />} Create sourcing request</button>}
-                  {commitResult && <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3"><p className="text-xs font-semibold text-emerald-900">Sourcing request created. Reference: {commitResult.sourcing_request_id || missionId}</p><p className="text-xs text-emerald-800">Once the search fee has been paid, use the button below to check whether the payment authority has confirmed it.</p><button type="button" onClick={handleConfirmPayment} disabled={loading} className="rounded-lg bg-emerald-800 px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50">Check payment confirmation</button>{commitResult.paymentCheck && <p className="text-xs text-emerald-900">Payment verified: {String(commitResult.paymentCheck.payment_verified === true ? "Yes" : "Not yet")}</p>}</div>}
+                  {commitResult && <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3"><p className="text-xs font-semibold text-emerald-900">Sourcing request created. Reference: {commitResult.sourcing_request_id || missionId || commitResult.requestId}</p><p className="text-xs text-emerald-800">The search fee is a payment request, not proof of payment. Use the payment check only after the client has sent the fee.</p>{commitResult.linkPending && <button type="button" onClick={async () => { setLoading(true); try { const linked = await linkMissionToBroker(missionId); if (linked.linked) { setCommitResult((value: any) => ({ ...value, linkPending: false })); setNotice({ ok: true, text: "Mission successfully linked to your broker account." }); } else setNotice({ ok: false, text: "The mission record has not appeared yet. Please retry shortly." }); } catch (error: any) { setNotice({ ok: false, text: error?.message || "Mission link is still pending." }); } finally { setLoading(false); } }} disabled={loading} className="rounded-lg border border-emerald-700 px-4 py-2.5 text-xs font-bold text-emerald-900 disabled:opacity-50">Retry mission link</button>}<button type="button" onClick={handleConfirmPayment} disabled={loading} className="rounded-lg bg-emerald-800 px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50">Check payment confirmation</button>{commitResult.paymentCheck && <p className="text-xs text-emerald-900">Payment verified: {String(commitResult.paymentCheck.payment_verified === true ? "Yes" : "Not yet")}</p>}</div>}
                 </section>
               )}
 
