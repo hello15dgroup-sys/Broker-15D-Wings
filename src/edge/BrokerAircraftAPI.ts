@@ -100,7 +100,7 @@ async function airportSearch(query: string, env: Env) {
   const q = clean(query);
   if (q.length < 2) return [];
   // Canonical AIRFIELDS Worker; response is an object keyed by IATA/ICAO code.
-  const base = (env.AIRFIELDS_API_URL || "https://airfields.15thdlogistics.workers.dev").replace(/\\/+$/, "");
+  const base = (env.AIRFIELDS_API_URL || "https://airfields.15thdlogistics.workers.dev").replace(/\/+$/, "");
   const endpoint = new URL(base + "/");
   endpoint.searchParams.set("q", q);
   const response = await fetch(endpoint.toString(), {
