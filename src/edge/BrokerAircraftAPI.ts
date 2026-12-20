@@ -130,6 +130,21 @@ export async function handleBrokerAircraftAPI(request: Request, env: Env): Promi
       const needle = q.toLowerCase();
       return send(200, { ok: true, airports: airports.filter(a => [a.code,a.name,a.city,a.country].join(" ").toLowerCase().includes(needle)).slice(0, 12) }, origin);
     }
+    if (request.method === "POST" && url.pathname === "/api/broker/aircraft/consume") {
+      const body = await request.json() as any;
+      const quoteId = crypto.randomUUID();
+      const { data: consumed, error } = await admin.rpc("broker_consume_quote_credit", {
+        p_broker_id: brokerId, p_actor_auth_user_id: user.id, p_quote_id: quoteId,
+        p_quote_snapshot: body.snapshot || { source: "URGENT_BOOKING_ENGINE" }
+      });
+      if (error) {
+        if (String(error.message || "").includes("BROKER_QUOTE_LIMIT_REACHED")) return send(429, { ok: false, error: "BROKER_QUOTE_LIMIT_REACHED", message: "This broker account has used all 30 quote opportunities." }, origin);
+        throw Object.assign(new Error("QUOTE_ALLOWANCE_COUNTER_NOT_CONFIGURED"), { status: 503, detail: error.message });
+      }
+      const row = Array.isArray(consumed) ? consumed[0] : consumed;
+      const used = Number(row?.quotes_used || 0), limit = Number(row?.quote_limit || LIMIT);
+      return send(200, { ok: true, usage: { used, limit, remaining: Math.max(0, limit - used) } }, origin);
+    }
     if (request.method === "POST" && url.pathname === "/api/broker/aircraft/estimate") {
       const body = await request.json() as any;
       const originAirport = body.origin;
