@@ -13,6 +13,7 @@ type Props = {
   onAirportChange: (origin: Airport | null, destination: Airport | null) => void;
   onAircraftChange: (aircraft: AircraftOption | null) => void;
   onUsageChange?: (usage: { used: number; limit: number; remaining: number }) => void;
+  usageRefreshKey?: number;
 };
 
 const classes = [
@@ -32,7 +33,7 @@ async function brokerFetch(path: string, init?: RequestInit) {
   return result;
 }
 
-export const AircraftDiscoveryPanel: React.FC<Props> = ({ category, onCategoryChange, from, to, onFromChange, onToChange, onAirportChange, onAircraftChange, onUsageChange }) => {
+export const AircraftDiscoveryPanel: React.FC<Props> = ({ category, onCategoryChange, from, to, onFromChange, onToChange, onAirportChange, onAircraftChange, onUsageChange, usageRefreshKey = 0 }) => {
   const [originQuery, setOriginQuery] = useState(from);
   const [destinationQuery, setDestinationQuery] = useState(to);
   const [originOptions, setOriginOptions] = useState<Airport[]>([]);
@@ -59,7 +60,7 @@ export const AircraftDiscoveryPanel: React.FC<Props> = ({ category, onCategoryCh
       if (live) { const next = { used: Number(v.used || 0), limit: Number(v.limit || 30), remaining: Number(v.remaining || 0) }; setUsage(next); onUsageChange?.(next); setUsageError(""); }
     }).catch((error: any) => { if (live) setUsageError(error?.message || "Allowance service unavailable"); });
     return () => { live = false; };
-  }, []);
+  }, [usageRefreshKey]);
 
   useEffect(() => {
     const query = originQuery.trim();
@@ -119,7 +120,7 @@ export const AircraftDiscoveryPanel: React.FC<Props> = ({ category, onCategoryCh
   return <section className="space-y-5 rounded-3xl border border-violet-100 bg-white p-4 shadow-sm sm:p-5">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div><p className="text-[10px] font-bold uppercase tracking-[.22em] text-violet-600">Aircraft discovery</p><h3 className="mt-1 text-lg font-bold text-slate-950">Build the right flight</h3><p className="mt-1 text-xs text-slate-500">Choose the route first, then find an aircraft that fits.</p></div>
-      <div className="rounded-2xl bg-violet-50 px-3 py-2 text-right"><p className="text-[10px] font-semibold uppercase tracking-wider text-violet-700">Quote allowance</p><p className="text-lg font-bold text-violet-950">{usage.remaining}<span className="text-xs font-medium text-violet-600"> / {usage.limit}</span></p><p className="text-[10px] text-violet-700">{usageError ? "Allowance status unavailable" : "successful estimates left"}</p></div>
+      <div className="rounded-2xl bg-violet-50 px-3 py-2 text-right"><p className="text-[10px] font-semibold uppercase tracking-wider text-violet-700">Mission-code credits</p><p className="text-lg font-bold text-violet-950">{usage.remaining}<span className="text-xs font-medium text-violet-600"> / {usage.limit}</span></p><p className="text-[10px] text-violet-700">{usageError ? "Allowance status unavailable" : "mission codes available"}</p></div>
     </div>
     <div className="grid gap-3 sm:grid-cols-2">
       <div className="relative min-w-0"><label htmlFor="broker-origin-airport" className="mb-1.5 block text-xs font-semibold text-slate-700">From · airport or city</label><div className="flex items-center gap-2 rounded-xl border border-slate-200 px-3"><MapPin className="h-4 w-4 shrink-0 text-violet-600"/><input id="broker-origin-airport" autoComplete="off" role="combobox" aria-autocomplete="list" aria-expanded={originOptions.length > 0} value={originQuery} onChange={e => { setOriginQuery(e.target.value); setOrigin(null); onAirportChange(null, destination); }} className="w-full min-w-0 py-3 text-base outline-none" placeholder="Search Lagos, LOS…" /></div>
