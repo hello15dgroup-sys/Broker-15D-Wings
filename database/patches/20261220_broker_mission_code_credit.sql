@@ -6,6 +6,18 @@ create unique index if not exists broker_quote_events_mission_code_uidx
   on public.broker_quote_events (broker_id, (lower(quote_snapshot ->> 'mission_code')))
   where quote_snapshot ? 'mission_code';
 
+-- Previous usage counted estimates, not mission-code issuance. Preserve the
+-- historical quote events for audit, but rebuild each balance from actual
+-- mission-code events so old estimate charges do not consume the new allowance.
+update public.broker_quote_usage u
+set quotes_used = (
+  select count(*)::integer
+  from public.broker_quote_events e
+  where e.broker_id = u.broker_id
+    and e.quote_snapshot ? 'mission_code'
+),
+updated_at = now();
+
 create or replace function public.broker_consume_quote_credit(
   p_broker_id uuid,
   p_actor_auth_user_id uuid,
