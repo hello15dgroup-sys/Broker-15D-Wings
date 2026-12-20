@@ -45,9 +45,29 @@ async function urgentRequest(path: string, method = "GET", body?: unknown) {
   return result;
 }
 
+async function brokerAuthenticatedRequest(path: string, method = "GET", body?: unknown) {
+  const { data, error } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  if (error || !token) throw new Error("Your broker session has expired. Sign in again.");
+  const response = await fetch(path, {
+    method,
+    headers: { Accept: "application/json", Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/json" } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+    cache: "no-store",
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || result.ok === false) throw new Error(result.message || result.error || `Broker aircraft service returned ${response.status}.`);
+  return result;
+}
+
 export const brokerBookingApi = {
   standardBase: BOOKING_API_BASE,
   urgentBase: URGENT_BOOKING_BASE,
+  aircraftUsage: () => brokerAuthenticatedRequest("/api/broker/aircraft/usage"),
+  aircraftSearch: (query: string) => brokerAuthenticatedRequest("/api/broker/aircraft/search?q=" + encodeURIComponent(query)),
+  aircraftAirports: (query: string) => brokerAuthenticatedRequest("/api/broker/aircraft/airports?q=" + encodeURIComponent(query)),
+  aircraftEstimate: (payload: Record<string, unknown>) => brokerAuthenticatedRequest("/api/broker/aircraft/estimate", "POST", payload),
+  consumeAircraftQuote: (snapshot: Record<string, unknown>) => brokerAuthenticatedRequest("/api/broker/aircraft/consume", "POST", { snapshot }),
   quoteStandard: (payload: QuoteRequestPayload) => calculateQuote(payload),
   dispatchStandard: (payload: Parameters<typeof dispatchMission>[0]) => dispatchMission(payload),
   urgentFleet: () => urgentRequest("/api/v1/fleet"),
