@@ -67,7 +67,7 @@ export const brokerBookingApi = {
   aircraftSearch: (query: string) => brokerAuthenticatedRequest("/api/broker/aircraft/search?q=" + encodeURIComponent(query)),
   aircraftAirports: (query: string) => brokerAuthenticatedRequest("/api/broker/aircraft/airports?q=" + encodeURIComponent(query)),
   aircraftEstimate: (payload: Record<string, unknown>) => brokerAuthenticatedRequest("/api/broker/aircraft/estimate", "POST", payload),
-  consumeAircraftQuote: (snapshot: Record<string, unknown>) => brokerAuthenticatedRequest("/api/broker/aircraft/consume", "POST", { snapshot }),
+  consumeMissionCode: (missionCode: string, snapshot: Record<string, unknown> = {}) => brokerAuthenticatedRequest("/api/broker/mission/consume", "POST", { mission_code: missionCode, snapshot }),
   quoteStandard: (payload: QuoteRequestPayload) => calculateQuote(payload),
   dispatchStandard: (payload: Parameters<typeof dispatchMission>[0]) => dispatchMission(payload),
   urgentFleet: () => urgentRequest("/api/v1/fleet"),
