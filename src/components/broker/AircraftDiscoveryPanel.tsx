@@ -63,6 +63,7 @@ export const AircraftDiscoveryPanel: React.FC<Props> = ({ category, onCategoryCh
 
   useEffect(() => {
     const query = originQuery.trim();
+    if (origin && query === `${origin.code} · ${origin.city}`) { setOriginOptions([]); setOriginSearchState("idle"); setOriginSearchError(""); return; }
     if (query.length < 2) { setOriginOptions([]); setOriginSearchState("idle"); setOriginSearchError(""); return; }
     let live = true;
     setOriginSearchState("searching"); setOriginSearchError("");
@@ -80,9 +81,10 @@ export const AircraftDiscoveryPanel: React.FC<Props> = ({ category, onCategoryCh
         setOriginSearchState("error");
       }), 250);
     return () => { live = false; window.clearTimeout(timer); };
-  }, [originQuery]);
+  }, [originQuery, origin]);
   useEffect(() => {
     const query = destinationQuery.trim();
+    if (destination && query === `${destination.code} · ${destination.city}`) { setDestinationOptions([]); setDestinationSearchState("idle"); setDestinationSearchError(""); return; }
     if (query.length < 2) { setDestinationOptions([]); setDestinationSearchState("idle"); setDestinationSearchError(""); return; }
     let live = true;
     setDestinationSearchState("searching"); setDestinationSearchError("");
@@ -100,7 +102,7 @@ export const AircraftDiscoveryPanel: React.FC<Props> = ({ category, onCategoryCh
         setDestinationSearchState("error");
       }), 250);
     return () => { live = false; window.clearTimeout(timer); };
-  }, [destinationQuery]);
+  }, [destinationQuery, destination]);
   useEffect(() => {
     if (aircraftQuery.trim().length < 2) { setAircraftOptions([]); setCatalogueError(""); return; }
     let live = true; const timer = window.setTimeout(() => brokerFetch("/api/broker/aircraft/search?q=" + encodeURIComponent(aircraftQuery.trim()))
