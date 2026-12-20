@@ -31,7 +31,7 @@ async function identity(request: Request, env: Env, origin: string) {
   const allowed = (env.BROKER_PORTAL_ORIGINS || "").split(",").map(v => v.trim()).filter(Boolean);
   if (!origin || !allowed.includes(origin)) throw Object.assign(new Error("BROKER_PORTAL_ORIGIN_DENIED"), { status: 403 });
   if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) throw Object.assign(new Error("BROKER_MISSION_BRIDGE_NOT_CONFIGURED"), { status: 503 });
-  const token = (request.headers.get("Authorization") || "").match(/^Bearer\\s+(.+)$/i)?.[1]?.trim();
+  const token = (request.headers.get("Authorization") || "").match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
   if (!token) throw Object.assign(new Error("BROKER_AUTH_REQUIRED"), { status: 401 });
   const admin = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
   const { data, error } = await admin.auth.getUser(token);
