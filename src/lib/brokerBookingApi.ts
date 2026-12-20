@@ -25,9 +25,16 @@ export function createSessionId() {
 }
 
 async function urgentRequest(path: string, method = "GET", body?: unknown) {
-  const response = await fetch(`${URGENT_BOOKING_BASE}${path}`, {
+  const { data, error } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  if (error || !token) throw new Error("Your broker session has expired. Sign in again.");
+  const response = await fetch(`/api/broker/booking/urgent${path}`, {
     method,
-    headers: { Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}) },
+    headers: {
+      Accept: "application/json",
+      Authorization: `Bearer ${token}`,
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    },
     ...(body ? { body: JSON.stringify(body) } : {}),
     cache: "no-store",
   });
