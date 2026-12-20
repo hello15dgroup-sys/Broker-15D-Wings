@@ -191,7 +191,10 @@ export async function handleBrokerAircraftAPI(request: Request, env: Env): Promi
         p_broker_id: brokerId, p_actor_auth_user_id: user.id, p_quote_id: requestId,
         p_quote_snapshot: { aircraft_model: aircraft.model, category, distance_km: distanceKm, estimate_lower: total, estimate_upper: total + 4566 }
       });
-      if (consumeError) throw Object.assign(new Error("QUOTE_ALLOWANCE_COUNTER_NOT_CONFIGURED"), { status: 503, detail: consumeError.message });
+      if (consumeError) {
+        if (String(consumeError.message || "").includes("BROKER_QUOTE_LIMIT_REACHED")) return send(429, { ok: false, error: "BROKER_QUOTE_LIMIT_REACHED", message: "This broker account has used all 30 quote opportunities.", used: usedBefore, limit, remaining: 0 }, origin);
+        throw Object.assign(new Error("QUOTE_ALLOWANCE_COUNTER_NOT_CONFIGURED"), { status: 503, detail: consumeError.message });
+      }
       const count = Array.isArray(consumed) ? consumed[0] : consumed;
       const used = Number(count?.quotes_used ?? usedBefore + 1);
       return send(200, {
