@@ -644,7 +644,7 @@ export const BrokerCRMWorkspace: React.FC<BrokerCRMWorkspaceProps> = ({
         </div>
 
         {/* Clean Segmented CRM Tab Switches */}
-        <div className="flex flex-wrap items-center gap-1.5 pt-4">
+        <div className="flex flex-nowrap items-center gap-1.5 pt-4 overflow-x-auto touch-pan-x scrollbar-hide">
           <button
             onClick={() => setActiveSubTab("tasks")}
             className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
@@ -785,6 +785,18 @@ export const BrokerCRMWorkspace: React.FC<BrokerCRMWorkspaceProps> = ({
           >
             <Plane className="w-3.5 h-3.5" />
             <span>Fleet Directory</span>
+          </button>
+
+          <button
+            onClick={() => setActiveSubTab("email_studio")}
+            className={`shrink-0 px-3 py-1.5 rounded-xl text-xs font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+              activeSubTab === "email_studio"
+                ? "bg-purple-600 text-white shadow-xs"
+                : "text-slate-700 hover:bg-slate-100 bg-slate-50 border border-slate-200/80"
+            }`}
+          >
+            <Mail className="w-3.5 h-3.5 text-purple-600" />
+            <span>Mail Studio</span>
           </button>
 
           <button

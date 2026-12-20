@@ -1,6 +1,8 @@
 import { ChatDO } from './ChatDO';
 import { createClient } from '@supabase/supabase-js';
 import { handleCommsAPI } from './CommsAPI';
+import { handleBrokerMissionLink } from './BrokerMissionLinkAPI';
+import { handleBrokerUrgentBookingProxy } from './BrokerBookingAPI';
 import { handleBrokerEvidenceUpload, handleBrokerIccEvidence, type DocumentIntelligenceBinding, type PrivateEvidenceBucket } from './BrokerComplianceAPI';
 
 export { ChatDO };
@@ -25,6 +27,7 @@ export interface Env {
   OPERATOR_DOCS: PrivateEvidenceBucket;
   DOCUMENT_INTELLIGENCE?: DocumentIntelligenceBinding;
   BROKER_COMPLIANCE_SHARED_SECRET?: string;
+  URGENT_BOOKING_API_URL?: string;
 }
 
 
@@ -566,6 +569,14 @@ export default {
       return handleBrokerIccEvidence(request, env);
     }
 
+    if (url.pathname.startsWith("/api/broker/booking/urgent/")) {
+      return handleBrokerUrgentBookingProxy(request, env);
+    }
+
+    if (url.pathname === "/api/broker/mission-link" && request.method === "POST") {
+      return handleBrokerMissionLink(request, env);
+    }
+
     if (url.pathname === "/api/broker/mission-ticket" && request.method === "POST") {
       return handleBrokerMissionTicket(request, env);
     }
@@ -598,6 +609,44 @@ export default {
         status: 410,
         headers: { "Content-Type": "application/json", "Cache-Control": "no-store" }
       });
+    }
+
+    // Public, non-secret configuration status for the authenticated broker dashboard.
+    // This endpoint exposes only booleans and fixed API base URLs, never secret values.
+    if (url.pathname === "/api/system/config" && request.method === "GET") {
+      const origin = request.headers.get("Origin") || "";
+      const allowedOrigins = (env.BROKER_PORTAL_ORIGINS || "").split(",").map(value => value.trim()).filter(Boolean);
+      const headers = {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Vary": "Origin",
+        ...(allowedOrigins.includes(origin) ? { "Access-Control-Allow-Origin": origin } : {}),
+      };
+      if (!origin || !allowedOrigins.includes(origin)) {
+        return new Response(JSON.stringify({ ok: false, error: "BROKER_PORTAL_ORIGIN_DENIED" }), { status: 403, headers });
+      }
+      const supabaseUrlReady = Boolean(env.SUPABASE_URL);
+      const supabaseKeyReady = Boolean(env.SUPABASE_SERVICE_ROLE_KEY);
+      const mailRelayReady = Boolean(env.GAS_WEBHOOK_URL);
+      const missing: string[] = [];
+      if (!supabaseUrlReady) missing.push("SUPABASE_URL");
+      if (!supabaseKeyReady) missing.push("SUPABASE_SERVICE_ROLE_KEY");
+      const mailMissing = [...missing];
+      if (!mailRelayReady) mailMissing.push("GAS_WEBHOOK_URL");
+      return new Response(JSON.stringify({
+        ok: true,
+        checkedAt: new Date().toISOString(),
+        services: {
+          missionBridge: { ready: supabaseUrlReady && supabaseKeyReady, missing },
+          premiumMailer: {
+            identityReady: supabaseUrlReady && supabaseKeyReady,
+            deliveryReady: supabaseUrlReady && supabaseKeyReady && mailRelayReady,
+            missing: mailMissing,
+          },
+          standardBooking: { configured: true, baseUrl: "https://bookingapi.15dwingsltd.workers.dev" },
+          urgentBooking: { configured: true, baseUrl: "https://urgent.15dwings.com.ng" },
+        },
+      }), { status: 200, headers });
     }
 
     // Health Check

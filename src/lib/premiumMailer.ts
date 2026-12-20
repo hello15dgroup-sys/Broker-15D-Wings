@@ -56,6 +56,27 @@ async function authenticatedMailRequest(body: Record<string, unknown>) {
   return result;
 }
 
+export interface PremiumEmailPreview {
+  recipientName: string;
+  recipientEmail: string;
+  subject: string;
+  htmlPreview: string;
+  brokerBrand: string;
+  mission?: PremiumMissionPreview["mission"];
+  credentials?: PremiumMissionPreview["credentials"];
+}
+
+export async function previewPremiumEmail(payload: {
+  mode: "INTRODUCTION" | "MISSION_UPDATE";
+  missionId?: string;
+  recipientName?: string;
+  recipientEmail?: string;
+  subject?: string;
+  message?: string;
+}): Promise<PremiumEmailPreview> {
+  return authenticatedMailRequest({ action: "preview", ...payload }) as Promise<PremiumEmailPreview>;
+}
+
 export async function previewPremiumMission(missionId: string): Promise<PremiumMissionPreview> {
   const result = await authenticatedMailRequest({ action: "preview", missionId });
   return result as PremiumMissionPreview;
