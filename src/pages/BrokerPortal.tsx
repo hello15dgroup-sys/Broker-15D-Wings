@@ -3045,7 +3045,7 @@ export default function BrokerPortal() {
                     {hasVerifiedOperator ? (
                       <span className="px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-medium flex items-center gap-1.5 shadow-xs">
                         <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                        <span>Fleet & Empty Legs Verified</span>
+                        <span>Fleet Radar Verified</span>
                       </span>
                     ) : (
                       <span className="px-3 py-1.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-xs font-medium flex items-center gap-1.5 shadow-xs">
