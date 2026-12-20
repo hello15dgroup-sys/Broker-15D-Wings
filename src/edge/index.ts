@@ -2,6 +2,7 @@ import { ChatDO } from './ChatDO';
 import { createClient } from '@supabase/supabase-js';
 import { handleCommsAPI } from './CommsAPI';
 import { handleBrokerMissionLink } from './BrokerMissionLinkAPI';
+import { handleBrokerUrgentBookingProxy } from './BrokerBookingAPI';
 import { handleBrokerEvidenceUpload, handleBrokerIccEvidence, type DocumentIntelligenceBinding, type PrivateEvidenceBucket } from './BrokerComplianceAPI';
 
 export { ChatDO };
@@ -26,6 +27,7 @@ export interface Env {
   OPERATOR_DOCS: PrivateEvidenceBucket;
   DOCUMENT_INTELLIGENCE?: DocumentIntelligenceBinding;
   BROKER_COMPLIANCE_SHARED_SECRET?: string;
+  URGENT_BOOKING_API_URL?: string;
 }
 
 
@@ -565,6 +567,10 @@ export default {
 
     if (url.pathname.startsWith("/api/icc/compliance/brokers/")) {
       return handleBrokerIccEvidence(request, env);
+    }
+
+    if (url.pathname.startsWith("/api/broker/booking/urgent/")) {
+      return handleBrokerUrgentBookingProxy(request, env);
     }
 
     if (url.pathname === "/api/broker/mission-link" && request.method === "POST") {
