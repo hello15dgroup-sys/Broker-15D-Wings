@@ -66,13 +66,12 @@ export const PremiumBookFlightPanel: React.FC<PremiumBookFlightPanelProps> = ({ 
         const session = createSessionId();
         const departureIso = toOffsetIso(departure);
         const returnIso = roundTrip ? toOffsetIso(returnDeparture) : undefined;
-        const [originLookup, destinationLookup] = await Promise.all([
-          brokerBookingApi.urgentAirportSearch(from.trim().toUpperCase()),
-          brokerBookingApi.urgentAirportSearch(to.trim().toUpperCase()),
-        ]);
-        const originAirport = (originLookup.airports || []).find((airport: any) => String(airport.code).toUpperCase() === from.trim().toUpperCase()) || (originLookup.airports || [])[0];
-        const destinationAirport = (destinationLookup.airports || []).find((airport: any) => String(airport.code).toUpperCase() === to.trim().toUpperCase()) || (destinationLookup.airports || [])[0];
-        if (!originAirport || !destinationAirport) throw new Error("We could not find one of those airports. Check the airport codes and try again.");
+        // Use the exact airport records selected from the AIRFIELDS Worker autocomplete.
+        // This preserves authoritative name/city/country/lat/lon and avoids a second,
+        // potentially divergent lookup against the urgent API's separate airport registry.
+        const originAirport = selectedOrigin;
+        const destinationAirport = selectedDestination;
+        if (!originAirport || !destinationAirport) throw new Error("Choose both departure and destination airports from the airport search results.");
         const legs = [{
           from: String(originAirport.code).toUpperCase(),
           to: String(destinationAirport.code).toUpperCase(),
