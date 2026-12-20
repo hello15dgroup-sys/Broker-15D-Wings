@@ -264,6 +264,20 @@ export const BrokerIOSNavigationDrawer: React.FC<BrokerIOSNavigationDrawerProps>
                   </button>
 
                   <button
+                    onClick={() => handleCrmSubTabClick('email_studio')}
+                    className="w-full p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer hover:bg-white text-slate-800"
+                  >
+                    <div className="flex items-center gap-3">
+                      <Mail className="w-4 h-4 text-purple-600" />
+                      <div>
+                        <span className="text-xs font-medium">Premium Mail Studio</span>
+                        <p className="text-[11px] text-slate-500">Write, preview and send client emails</p>
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-slate-400" />
+                  </button>
+
+                  <button
                     onClick={() => handleTabClick('empty_legs')}
                     className={`w-full p-3.5 flex items-center justify-between text-left transition-colors cursor-pointer ${
                       activeTab === 'empty_legs' ? 'bg-purple-50/80 text-purple-900 font-medium' : 'hover:bg-white text-slate-800'
