@@ -37,6 +37,7 @@ export const PremiumBookFlightPanel: React.FC<PremiumBookFlightPanelProps> = ({ 
   const [selectedDestination, setSelectedDestination] = useState<any>(null);
   const [selectedAircraft, setSelectedAircraft] = useState<any>(null);
   const [quoteUsage, setQuoteUsage] = useState<any>({ used: 0, limit: 30, remaining: 30 });
+  const [usageRefreshKey, setUsageRefreshKey] = useState(0);
   const [assessment, setAssessment] = useState<any>(null);
   const [commitResult, setCommitResult] = useState<any>(null);
   const [missionId, setMissionId] = useState("");
@@ -63,6 +64,13 @@ export const PremiumBookFlightPanel: React.FC<PremiumBookFlightPanelProps> = ({ 
       const manifestData = manifest();
       if (isUrgent) {
         const id = createMissionId();
+        // The access code is the mission reference. Charge one credit at issuance,
+        // before any downstream urgent workflow can expose or persist the code.
+        const currentUsage = await brokerBookingApi.aircraftUsage();
+        if (Number(currentUsage.remaining ?? 0) <= 0) throw new Error("Your broker account has no mission-code credits remaining.");
+        const issued = await brokerBookingApi.consumeMissionCode(id, { lane: "URGENT", client_email: email.trim() });
+        if (issued.usage) setQuoteUsage(issued.usage);
+        setUsageRefreshKey(value => value + 1);
         const session = createSessionId();
         const departureIso = toOffsetIso(departure);
         const returnIso = roundTrip ? toOffsetIso(returnDeparture) : undefined;
@@ -168,8 +176,14 @@ export const PremiumBookFlightPanel: React.FC<PremiumBookFlightPanelProps> = ({ 
           manifest: manifest(),
           legs: [{ from: from.trim().toUpperCase(), to: to.trim().toUpperCase(), date: toOffsetIso(departure) }],
         };
+        const currentUsage = await brokerBookingApi.aircraftUsage();
+        if (Number(currentUsage.remaining ?? 0) <= 0) throw new Error("Your broker account has no mission-code credits remaining.");
         const result = await brokerBookingApi.dispatchStandard(payload);
         if (!result.ok || !result.request_id) throw new Error(result.message || result.error || "The booking request was not accepted.");
+        // Charge only after the booking service has issued its official mission code.
+        const issued = await brokerBookingApi.consumeMissionCode(result.request_id, { lane: "STANDARD", client_email: email.trim() });
+        if (issued.usage) setQuoteUsage(issued.usage);
+        setUsageRefreshKey(value => value + 1);
         setMissionId(result.request_id);
         let linked = false;
         try {
@@ -261,7 +275,7 @@ export const PremiumBookFlightPanel: React.FC<PremiumBookFlightPanelProps> = ({ 
                 <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={roundTrip} onChange={e => { setRoundTrip(e.target.checked); resetResults(); }} className="h-4 w-4 accent-purple-600" /> This is a return flight</label>
               </section>
 
-              <AircraftDiscoveryPanel category={aircraftCategory} onCategoryChange={value => { setAircraftCategory(value); resetResults(); }} from={from} to={to} onFromChange={value => { setFrom(value); resetResults(); }} onToChange={value => { setTo(value); resetResults(); }} onAirportChange={(origin, destination) => { setSelectedOrigin(origin); setSelectedDestination(destination); resetResults(); }} onAircraftChange={aircraft => { setSelectedAircraft(aircraft); resetResults(); }} onUsageChange={setQuoteUsage} />
+              <AircraftDiscoveryPanel category={aircraftCategory} onCategoryChange={value => { setAircraftCategory(value); resetResults(); }} from={from} to={to} onFromChange={value => { setFrom(value); resetResults(); }} onToChange={value => { setTo(value); resetResults(); }} onAirportChange={(origin, destination) => { setSelectedOrigin(origin); setSelectedDestination(destination); resetResults(); }} onAircraftChange={aircraft => { setSelectedAircraft(aircraft); resetResults(); }} onUsageChange={setQuoteUsage} usageRefreshKey={usageRefreshKey} />
 
               <section className="space-y-3">
                 <h3 className="text-sm font-bold text-slate-950">3. How many people and what type of aircraft?</h3>
