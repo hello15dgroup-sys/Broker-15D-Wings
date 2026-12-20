@@ -396,14 +396,14 @@ export const BrokerIOSNavigationDrawer: React.FC<BrokerIOSNavigationDrawerProps>
                       <Radar className="w-4 h-4 text-sky-600" />
                       <div>
                         <div className="flex items-center gap-1.5">
-                          <span className="text-xs font-medium">Live Fleet & Empty Legs</span>
+                          <span className="text-xs font-medium">Live Fleet Radar</span>
                           {!hasVerifiedOperator && (
                             <span className="px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 text-[10px] font-medium flex items-center gap-0.5">
                               <Lock className="w-2.5 h-2.5" /> Locked
                             </span>
                           )}
                         </div>
-                        <p className="text-[11px] text-slate-500">Active flights, fleet network & deals</p>
+                        <p className="text-[11px] text-slate-500">Active flights and operator network</p>
                       </div>
                     </div>
                     <ChevronRight className="w-4 h-4 text-slate-400" />
