@@ -2,7 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import type { Env } from "./index";
 
 const LIMIT = 30;
-const AIRCRAFT_TABLE = "aircraft";
+const AIRCRAFT_TABLES = ["aircraft", "aircrafts"];
 const fallback = {
   LIGHT: { label: "Light Jet", speed: 700, range: 3333, seats: 6, rate: 2800 },
   MID: { label: "Midsize Jet", speed: 780, range: 5185, seats: 9, rate: 4000 },
@@ -68,24 +68,30 @@ function aircraftView(row: Record<string, any>) {
     : categoryRaw.includes("MID") ? "MID" : "LIGHT";
   const base = fallback[category];
   return {
-    id: pick(row, ["id", "uuid", "aircraft_id"]),
-    model: clean(pick(row, ["model", "aircraft_model", "model_name", "name", "title"], "Aircraft model")),
+    id: pick(row, ["id", "uuid", "aircraft_id", "tail_number"]),
+    model: clean(pick(row, ["model", "aircraft_model", "model_name", "name", "title", "type"], "Aircraft model")),
     manufacturer: clean(pick(row, ["manufacturer", "make", "brand"], "")),
     category,
     category_label: base.label,
     seats: numeric(pick(row, ["max_pax", "passenger_capacity", "seats", "capacity"]), base.seats),
-    range_km: numeric(pick(row, ["range_km", "range", "max_range_km", "range_nm"], null), base.range),
-    speed_kmh: numeric(pick(row, ["speed_kmh", "cruise_speed_kmh", "cruise_speed", "speed"], null), base.speed),
+    range_km: (() => { const km = pick(row, ["range_km", "max_range_km"], null); const nm = pick(row, ["range_nm"], null); return km !== null ? numeric(km, base.range) : nm !== null ? Math.round(numeric(nm, base.range / 1.852) * 1.852) : numeric(pick(row, ["range"], null), base.range); })(),
+    speed_kmh: (() => { const kmh = pick(row, ["speed_kmh", "cruise_speed_kmh"], null); const knots = pick(row, ["cruise_speed_kt", "cruise_speed_kts"], null); return kmh !== null ? numeric(kmh, base.speed) : knots !== null ? Math.round(numeric(knots, base.speed / 1.852) * 1.852) : base.speed; })(),
     hourly_rate_usd: numeric(pick(row, ["hourly_rate_usd", "rate_usd_per_hour", "charter_hourly_rate", "hourly_rate", "market_rate_usd"], null), base.rate),
-    image_url: pick(row, ["image_url", "cover_image_url", "photo_url", "image", "thumbnail_url"], null),
+    image_url: pick(row, ["image_url", "cover_image_url", "photo_url", "image", "thumbnail_url"], Array.isArray(row.images) ? row.images[0] : null),
     rate_source: pick(row, ["hourly_rate_usd", "rate_usd_per_hour", "charter_hourly_rate", "hourly_rate", "market_rate_usd"], null) ? "AIRCRAFT_RECORD" : "CATEGORY_REFERENCE",
   };
 }
 
 async function loadAircraft(admin: any, query: string) {
-  const { data, error } = await admin.from(AIRCRAFT_TABLE).select("*").limit(500);
-  if (error) throw Object.assign(new Error("AIRCRAFT_CATALOG_UNAVAILABLE"), { status: 503, detail: error.message });
-  const rows = (data || []).map(aircraftView).filter((a: any) => a.model && a.model !== "Aircraft model");
+  let data: any[] = [];
+  let lastError: any = null;
+  for (const table of AIRCRAFT_TABLES) {
+    const result = await admin.from(table).select("*").limit(500);
+    if (!result.error && Array.isArray(result.data) && result.data.length) { data = result.data; break; }
+    if (result.error) lastError = result.error;
+  }
+  if (!data.length && lastError) throw Object.assign(new Error("AIRCRAFT_CATALOG_UNAVAILABLE"), { status: 503, detail: lastError.message });
+  const rows = data.map(aircraftView).filter((a: any) => a.model && a.model !== "Aircraft model");
   const needle = query.toLowerCase();
   return rows.filter((a: any) => !needle || [a.model, a.manufacturer, a.category, a.category_label].join(" ").toLowerCase().includes(needle));
 }
@@ -161,14 +167,11 @@ export async function handleBrokerAircraftAPI(request: Request, env: Env): Promi
       if (usedBefore >= limit) return send(429, { ok: false, error: "BROKER_QUOTE_LIMIT_REACHED", used: usedBefore, limit, remaining: 0 }, origin);
 
       let aircraft: any = null;
-      if (body.aircraft_id) {
-        const { data, error } = await admin.from(AIRCRAFT_TABLE).select("*").eq("id", body.aircraft_id).maybeSingle();
-        if (error) throw Object.assign(new Error("AIRCRAFT_LOOKUP_FAILED"), { status: 503 });
-        if (data) aircraft = aircraftView(data);
-      }
-      if (!aircraft && body.aircraft_model) {
+      if (body.aircraft_id || body.aircraft_model) {
         const results = await loadAircraft(admin, clean(body.aircraft_model));
-        aircraft = results.find((a: any) => a.model.toLowerCase() === clean(body.aircraft_model).toLowerCase()) || results[0];
+        aircraft = results.find((a: any) => body.aircraft_id && String(a.id) === String(body.aircraft_id))
+          || results.find((a: any) => a.model.toLowerCase() === clean(body.aircraft_model).toLowerCase())
+          || results[0];
       }
       const category = String(body.aircraft_category || aircraft?.category || "LIGHT").toUpperCase();
       const reference = fallback[category as keyof typeof fallback] || fallback.LIGHT;
