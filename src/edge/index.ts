@@ -1,6 +1,7 @@
 import { ChatDO } from './ChatDO';
 import { createClient } from '@supabase/supabase-js';
 import { handleCommsAPI } from './CommsAPI';
+import { handleBrokerMissionLink } from './BrokerMissionLinkAPI';
 import { handleBrokerEvidenceUpload, handleBrokerIccEvidence, type DocumentIntelligenceBinding, type PrivateEvidenceBucket } from './BrokerComplianceAPI';
 
 export { ChatDO };
@@ -564,6 +565,10 @@ export default {
 
     if (url.pathname.startsWith("/api/icc/compliance/brokers/")) {
       return handleBrokerIccEvidence(request, env);
+    }
+
+    if (url.pathname === "/api/broker/mission-link" && request.method === "POST") {
+      return handleBrokerMissionLink(request, env);
     }
 
     if (url.pathname === "/api/broker/mission-ticket" && request.method === "POST") {
