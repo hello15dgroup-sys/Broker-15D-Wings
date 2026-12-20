@@ -96,14 +96,31 @@ async function loadAircraft(admin: any, query: string) {
   return rows.filter((a: any) => !needle || [a.model, a.manufacturer, a.category, a.category_label].join(" ").toLowerCase().includes(needle));
 }
 
-async function airportSearch(query: string) {
-  const response = await fetch("https://airfields.15d.name.ng/?q=" + encodeURIComponent(query), { headers: { Accept: "application/json" }, cf: { cacheTtl: 1800, cacheEverything: true } } as any);
-  if (!response.ok) throw new Error("AIRFIELD_SEARCH_UNAVAILABLE");
+async function airportSearch(query: string, env: Env) {
+  const q = clean(query);
+  if (q.length < 2) return [];
+  // Canonical AIRFIELDS Worker; response is an object keyed by IATA/ICAO code.
+  const base = (env.AIRFIELDS_API_URL || "https://airfields.15thdlogistics.workers.dev").replace(/\\/+$/, "");
+  const endpoint = new URL(base + "/");
+  endpoint.searchParams.set("q", q);
+  const response = await fetch(endpoint.toString(), {
+    headers: { Accept: "application/json" },
+    cf: { cacheTtl: 1800, cacheEverything: true },
+  } as any);
+  if (!response.ok) throw Object.assign(new Error("AIRFIELD_SEARCH_UNAVAILABLE"), { status: 502, detail: `AIRFIELDS Worker returned ${response.status}` });
   const raw = await response.json() as Record<string, any>;
-  return Object.entries(raw || {}).map(([code, value]: [string, any]) => ({
-    code: clean(value.code || code).toUpperCase(), name: clean(value.name), city: clean(value.city),
-    country: clean(value.country), lat: Number(value.lat ?? value.latitude), lon: Number(value.lon ?? value.longitude),
-  })).filter(a => a.code && Number.isFinite(a.lat) && Number.isFinite(a.lon));
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw Object.assign(new Error("AIRFIELD_RESPONSE_INVALID"), { status: 502 });
+  return Object.entries(raw).map(([code, value]: [string, any]) => {
+    const lat = Number(value?.lat ?? value?.latitude);
+    const lon = Number(value?.lon ?? value?.longitude);
+    return {
+      code: clean(value?.code || code).toUpperCase(),
+      name: clean(value?.name),
+      city: clean(value?.city),
+      country: clean(value?.country),
+      lat, lon,
+    };
+  }).filter(a => a.code && Number.isFinite(a.lat) && a.lat >= -90 && a.lat <= 90 && Number.isFinite(a.lon) && a.lon >= -180 && a.lon <= 180);
 }
 const radians = (v: number) => v * Math.PI / 180;
 function haversine(a: any, b: any) {
@@ -132,7 +149,7 @@ export async function handleBrokerAircraftAPI(request: Request, env: Env): Promi
     if (request.method === "GET" && url.pathname === "/api/broker/aircraft/airports") {
       const q = clean(url.searchParams.get("q"));
       if (q.length < 2) return send(200, { ok: true, airports: [] }, origin);
-      const airports = await airportSearch(q);
+      const airports = await airportSearch(q, env);
       const needle = q.toLowerCase();
       return send(200, { ok: true, airports: airports.filter(a => [a.code,a.name,a.city,a.country].join(" ").toLowerCase().includes(needle)).slice(0, 12) }, origin);
     }
