@@ -1,0 +1,11 @@
+name = "broker-airfields"
+main = "src/airfields/index.ts"
+compatibility_date = "2026-12-21"
+workers_dev = true
+
+[vars]
+BROKER_PORTAL_ORIGINS = "https://broker.15dwings.com.ng"
+
+# Configure as Worker secrets; never commit service-role credentials:
+# npx wrangler secret put SUPABASE_URL --config wrangler.airfields.toml
+# npx wrangler secret put SUPABASE_SERVICE_ROLE_KEY --config wrangler.airfields.toml
