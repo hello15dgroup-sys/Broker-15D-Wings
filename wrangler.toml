@@ -7,7 +7,6 @@ assets = { directory = "./dist" }
 BROKER_PORTAL_ORIGINS = "https://broker.15dwings.com.ng"
 VIP_APP_ORIGIN = "https://vip.15dwings.com.ng"
 URGENT_BOOKING_API_URL = "https://urgent.15dwings.com.ng"
-AIRFIELDS_API_URL = "https://airfields.15thdlogistics.workers.dev"
 
 # Note: Securely provide the Supabase secrets using wrangler secret put
 # > npx wrangler secret put SUPABASE_URL
