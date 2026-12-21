@@ -10,7 +10,8 @@
     "start": "node dist/server.cjs",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "deploy:broker-airfields": "wrangler deploy --config wrangler.airfields.toml"
   },
   "dependencies": {
     "@google/genai": "^1.29.0",
