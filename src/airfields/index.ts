@@ -73,7 +73,7 @@ async function searchAirports(url: URL, env: Env): Promise<unknown> {
     'keywords.ilike."' + pattern + '"'
   ].join(",");
   const { data, error } = await admin.from("airports").select(AIRPORT_COLUMNS)
-    .or(filters).or("type.neq.closed,type.is.null").order("name", { ascending: true }).limit(limit);
+    .or(filters).neq("type", "closed").order("name", { ascending: true }).limit(limit);
   if (error) throw error;
   const airports = data || [];
   return { success: true, data: airports, count: airports.length, query: term };
