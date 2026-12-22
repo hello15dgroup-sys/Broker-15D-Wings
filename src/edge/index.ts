@@ -29,6 +29,7 @@ export interface Env {
   DOCUMENT_INTELLIGENCE?: DocumentIntelligenceBinding;
   BROKER_COMPLIANCE_SHARED_SECRET?: string;
   URGENT_BOOKING_API_URL?: string;
+  AIRFIELDS_API_URL?: string;
   AIRFIELDS: { fetch(request: Request): Promise<Response> };
 }
 
@@ -199,6 +200,8 @@ async function handleBrokerTeamManagement(request: Request, env: Env): Promise<R
     const body = await request.json() as Record<string, any>;
     const action = String(body?.action || "");
 
+    // An invited employee activates only their own membership after Supabase has
+    // confirmed the invited email. This is not an administrator-controlled shortcut.
     if (action === "activate_invitation") {
       const { data: memberships, error: membershipError } = await admin.from("broker_team_members")
         .select("id, broker_id, is_active, member_status")
@@ -233,6 +236,8 @@ async function handleBrokerTeamManagement(request: Request, env: Env): Promise<R
       return respond(200, { success: true, activated: true });
     }
 
+    // Invitation links establish a temporary verified session. Each employee must
+    // set a private password before the organisation account can be used normally.
     if (action === "set_password") {
       const password = String(body.password || "");
       if (password.length < 12 || password.length > 128 || /\s/.test(password)) {
@@ -292,6 +297,8 @@ async function handleBrokerTeamManagement(request: Request, env: Env): Promise<R
       .eq("auth_user_id", actor.id).limit(2);
     if (membershipError) throw membershipError;
 
+    // If this identity belongs to an organisation, never fall back to a
+    // separate broker principal (including any legacy shadow profile).
     if (memberships && memberships.length > 1) {
       return respond(403, { success: false, error: "BROKER_MEMBERSHIP_SELECTION_REQUIRED" });
     }
@@ -530,6 +537,9 @@ async function handleBrokerTeamManagement(request: Request, env: Env): Promise<R
       }).eq("id", brokerId);
       if (error) throw error;
 
+      // Existing Supabase JWTs cannot be forcibly invalidated by user ID alone.
+      // Platform status is checked on every sensitive server action, so suspended
+      // accounts lose broker capabilities immediately while their JWTs expire normally.
       await audit(action === "suspend" ? "BROKER_PLATFORM_SUSPENDED" : "BROKER_PLATFORM_REINSTATED", broker.auth_user_id, null, { status });
       return respond(200, { success: true, platformAccessStatus: status });
     }
@@ -582,6 +592,7 @@ export default {
       return handleBrokerTeamManagement(request, env);
     }
 
+    // Chat API router -> ChatDO
     if (url.pathname.startsWith("/api/chat/")) {
       const match = url.pathname.match(/\/api\/chat\/([^/]+)/);
       const roomId = match ? match[1] : "global_room";
@@ -590,10 +601,12 @@ export default {
       return stub.fetch(request);
     }
 
+    // Comms API (Premium Mail Studio)
     if (url.pathname === "/api/comms/send" && request.method === "POST") {
       return handleCommsAPI(request, env);
     }
 
+    // Legacy backend auth/profile stubs are disabled. Supabase Auth is authoritative.
     if (url.pathname.startsWith("/api/auth/") || url.pathname === "/api/brokers/active") {
       return new Response(JSON.stringify({
         success: false,
@@ -605,6 +618,8 @@ export default {
       });
     }
 
+    // Public, non-secret configuration status for the authenticated broker dashboard.
+    // This endpoint exposes only booleans and fixed API base URLs, never secret values.
     if (url.pathname === "/api/system/config" && request.method === "GET") {
       const origin = request.headers.get("Origin") || "";
       const allowedOrigins = (env.BROKER_PORTAL_ORIGINS || "https://broker.15dwings.com.ng").split(",").map(value => value.trim()).filter(Boolean);
@@ -641,17 +656,18 @@ export default {
       }), { status: 200, headers });
     }
 
+    // Health Check
     if (url.pathname === "/api/health") {
-      return new Response(JSON.stringify({
+      return new Response(JSON.stringify({ 
         status: "15D Wings Edge Cluster Active",
         version: "2.0",
         durable_objects: ["ChatDO"]
-      }), {
-        status: 200,
-        headers: {
+      }), { 
+        status: 200, 
+        headers: { 
           "Content-Type": "application/json",
           "Access-Control-Allow-Origin": "*"
-        }
+        } 
       });
     }
 
