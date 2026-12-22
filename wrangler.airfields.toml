@@ -5,6 +5,7 @@ workers_dev = true
 
 [vars]
 BROKER_PORTAL_ORIGINS = "https://broker.15dwings.com.ng"
+SUPABASE_URL = "https://mhplukffgcxiorpfunyy.supabase.co"
 
 # Configure as Worker secrets; never commit service-role credentials:
 # npx wrangler secret put SUPABASE_URL --config wrangler.airfields.toml
