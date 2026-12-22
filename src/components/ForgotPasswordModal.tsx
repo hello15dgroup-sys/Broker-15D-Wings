@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Mail } from 'lucide-react';
+import { X } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
 interface ForgotPasswordModalProps {
@@ -28,7 +28,7 @@ export const ForgotPasswordModal: React.FC<ForgotPasswordModalProps> = ({ isOpen
       if (error) throw error;
       setMessage("Password reset instructions sent to your email.");
     } catch (err: any) {
-      setError(err.message || "Failed to send reset email.");
+      setError("We couldn’t send the reset instructions right now. Please check the email address and try again. If the problem continues, contact the 15D support desk.");
     } finally {
       setLoading(false);
     }
