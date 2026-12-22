@@ -25,6 +25,10 @@ bucket_name = "15dwings-mission-docs"
 binding = "DOCUMENT_INTELLIGENCE"
 service = "document-api"
 
+[[services]]
+binding = "AIRFIELDS"
+service = "broker-airfields"
+
 [[durable_objects.bindings]]
 name = "CHAT_DO"
 class_name = "ChatDO"
