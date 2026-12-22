@@ -96,32 +96,51 @@ async function loadAircraft(admin: any, query: string) {
   return rows.filter((a: any) => !needle || [a.model, a.manufacturer, a.category, a.category_label].join(" ").toLowerCase().includes(needle));
 }
 
-async function airportSearch(query: string, env: Env) {
+async function airportSearch(query: string, env: Env, request: Request) {
   const q = clean(query);
   if (q.length < 2) return [];
-  // Canonical AIRFIELDS Worker; response is an object keyed by IATA/ICAO code.
-  const base = (env.AIRFIELDS_API_URL || "https://airfields.15thdlogistics.workers.dev").replace(/\/+$/, "");
-  const endpoint = new URL(base + "/");
+  const bearer = (request.headers.get("Authorization") || "").match(/^Bearer\\s+(.+)$/i)?.[1]?.trim();
+  const origin = request.headers.get("Origin") || "";
+  if (!bearer || !origin) throw Object.assign(new Error("BROKER_AUTH_REQUIRED"), { status: 401 });
+  const endpoint = new URL("https://broker-airfields/api/v1/airports/search");
   endpoint.searchParams.set("q", q);
-  const response = await fetch(endpoint.toString(), {
-    headers: { Accept: "application/json" },
-    cf: { cacheTtl: 1800, cacheEverything: true },
-  } as any);
-  if (!response.ok) throw Object.assign(new Error("AIRFIELD_SEARCH_UNAVAILABLE"), { status: 502, detail: `AIRFIELDS Worker returned ${response.status}` });
-  const raw = await response.json() as Record<string, any>;
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw Object.assign(new Error("AIRFIELD_RESPONSE_INVALID"), { status: 502 });
-  return Object.entries(raw).map(([code, value]: [string, any]) => {
-    const lat = Number(value?.lat ?? value?.latitude);
-    const lon = Number(value?.lon ?? value?.longitude);
+  const response = await env.AIRFIELDS.fetch(new Request(endpoint.toString(), {
+    method: "GET",
+    headers: {
+      Accept: "application/json",
+      Authorization: `Bearer ${bearer}`,
+      Origin: origin,
+    },
+  }));
+  if (!response.ok) {
+    const status = response.status === 401 || response.status === 403 ? 403 : 502;
+    throw Object.assign(new Error("AIRFIELD_SEARCH_UNAVAILABLE"), {
+      status,
+      detail: `Broker Airfields service returned ${response.status}`,
+    });
+  }
+  const payload = await response.json() as { success?: boolean; data?: Array<Record<string, any>> };
+  if (!payload?.success || !Array.isArray(payload.data)) {
+    throw Object.assign(new Error("AIRFIELD_RESPONSE_INVALID"), { status: 502 });
+  }
+  return payload.data.map((row) => {
+    const lat = Number(row.latitude_deg);
+    const lon = Number(row.longitude_deg);
     return {
-      code: clean(value?.code || code).toUpperCase(),
-      name: clean(value?.name),
-      city: clean(value?.city),
-      country: clean(value?.country),
-      lat, lon,
+      code: clean(row.iata_code || row.icao_code || row.gps_code || row.ident).toUpperCase(),
+      name: clean(row.name),
+      city: clean(row.municipality),
+      country: clean(row.country_name),
+      lat,
+      lon,
     };
-  }).filter(a => a.code && Number.isFinite(a.lat) && a.lat >= -90 && a.lat <= 90 && Number.isFinite(a.lon) && a.lon >= -180 && a.lon <= 180);
+  }).filter((airport) =>
+    airport.code &&
+    Number.isFinite(airport.lat) && airport.lat >= -90 && airport.lat <= 90 &&
+    Number.isFinite(airport.lon) && airport.lon >= -180 && airport.lon <= 180
+  );
 }
+
 const radians = (v: number) => v * Math.PI / 180;
 function haversine(a: any, b: any) {
   const dLat = radians(b.lat - a.lat), dLon = radians(b.lon - a.lon);
@@ -149,7 +168,7 @@ export async function handleBrokerAircraftAPI(request: Request, env: Env): Promi
     if (request.method === "GET" && url.pathname === "/api/broker/aircraft/airports") {
       const q = clean(url.searchParams.get("q"));
       if (q.length < 2) return send(200, { ok: true, airports: [] }, origin);
-      const airports = await airportSearch(q, env);
+      const airports = await airportSearch(q, env, request);
       const needle = q.toLowerCase();
       return send(200, { ok: true, airports: airports.filter(a => [a.code,a.name,a.city,a.country].join(" ").toLowerCase().includes(needle)).slice(0, 12) }, origin);
     }
