@@ -28,7 +28,7 @@ const send = (status: number, body: unknown, origin: string) => new Response(JSO
 });
 
 async function identity(request: Request, env: Env, origin: string) {
-  const allowed = (env.BROKER_PORTAL_ORIGINS || "").split(",").map(v => v.trim()).filter(Boolean);
+  const allowed = (env.BROKER_PORTAL_ORIGINS || "https://broker.15dwings.com.ng").split(",").map(v => v.trim()).filter(Boolean);
   if (!origin || !allowed.includes(origin)) throw Object.assign(new Error("BROKER_PORTAL_ORIGIN_DENIED"), { status: 403 });
   if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) throw Object.assign(new Error("BROKER_MISSION_BRIDGE_NOT_CONFIGURED"), { status: 503 });
   const token = (request.headers.get("Authorization") || "").match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
