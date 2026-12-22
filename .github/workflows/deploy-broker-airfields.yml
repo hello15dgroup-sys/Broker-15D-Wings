@@ -37,12 +37,9 @@ jobs:
         run: npm install --global wrangler@4
       - name: Configure Worker secrets
         env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
-          test -n "$SUPABASE_URL"
           test -n "$SUPABASE_SERVICE_ROLE_KEY"
-          printf '%s' "$SUPABASE_URL" | wrangler secret put SUPABASE_URL --config wrangler.airfields.toml
           printf '%s' "$SUPABASE_SERVICE_ROLE_KEY" | wrangler secret put SUPABASE_SERVICE_ROLE_KEY --config wrangler.airfields.toml
       - name: Deploy Worker
         env:
