@@ -29,6 +29,7 @@ export interface Env {
   DOCUMENT_INTELLIGENCE?: DocumentIntelligenceBinding;
   BROKER_COMPLIANCE_SHARED_SECRET?: string;
   URGENT_BOOKING_API_URL?: string;
+  AIRFIELDS: Fetcher;
 }
 
 
