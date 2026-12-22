@@ -35,7 +35,7 @@ export interface Env {
 
 async function handleBrokerMissionTicket(request: Request, env: Env): Promise<Response> {
   const origin = request.headers.get("Origin") || "";
-  const allowedOrigins = (env.BROKER_PORTAL_ORIGINS || "")
+  const allowedOrigins = (env.BROKER_PORTAL_ORIGINS || "https://broker.15dwings.com.ng")
     .split(",").map((value) => value.trim()).filter(Boolean);
   const corsHeaders = {
     "Content-Type": "application/json",
@@ -166,7 +166,7 @@ async function handleBrokerMissionTicket(request: Request, env: Env): Promise<Re
 
 async function handleBrokerTeamManagement(request: Request, env: Env): Promise<Response> {
   const origin = request.headers.get("Origin") || "";
-  const allowedOrigins = (env.BROKER_PORTAL_ORIGINS || "").split(",").map((v) => v.trim()).filter(Boolean);
+  const allowedOrigins = (env.BROKER_PORTAL_ORIGINS || "https://broker.15dwings.com.ng").split(",").map((v) => v.trim()).filter(Boolean);
   const headers = {
     "Content-Type": "application/json",
     "Cache-Control": "no-store",
@@ -607,7 +607,7 @@ export default {
 
     if (url.pathname === "/api/system/config" && request.method === "GET") {
       const origin = request.headers.get("Origin") || "";
-      const allowedOrigins = (env.BROKER_PORTAL_ORIGINS || "").split(",").map(value => value.trim()).filter(Boolean);
+      const allowedOrigins = (env.BROKER_PORTAL_ORIGINS || "https://broker.15dwings.com.ng").split(",").map(value => value.trim()).filter(Boolean);
       const headers = {
         "Content-Type": "application/json; charset=utf-8",
         "Cache-Control": "no-store",
