@@ -99,7 +99,7 @@ async function loadAircraft(admin: any, query: string) {
 async function airportSearch(query: string, env: Env, request: Request) {
   const q = clean(query);
   if (q.length < 2) return [];
-  const bearer = (request.headers.get("Authorization") || "").match(/^Bearer\\s+(.+)$/i)?.[1]?.trim();
+  const bearer = (request.headers.get("Authorization") || "").match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
   const origin = request.headers.get("Origin") || "";
   if (!bearer || !origin) throw Object.assign(new Error("BROKER_AUTH_REQUIRED"), { status: 401 });
   const endpoint = new URL("https://broker-airfields/api/v1/airports/search");
