@@ -20,7 +20,6 @@ export interface Env {
   ASSETS: any;
   SUPABASE_URL: string;
   SUPABASE_SERVICE_ROLE_KEY: string;
-  BROKER_PORTAL_ORIGINS?: string;
   VIP_APP_ORIGIN?: string;
   CHAT_DO: DurableObjectNamespace;
   GAS_WEBHOOK_URL: string;
@@ -34,22 +33,15 @@ export interface Env {
 
 
 async function handleBrokerMissionTicket(request: Request, env: Env): Promise<Response> {
-  const origin = request.headers.get("Origin") || "";
-  const allowedOrigins = (env.BROKER_PORTAL_ORIGINS || "https://broker.15dwings.com.ng")
-    .split(",").map((value) => value.trim()).filter(Boolean);
   const corsHeaders = {
     "Content-Type": "application/json",
     "Cache-Control": "no-store",
-    "Vary": "Origin",
-    ...(allowedOrigins.includes(origin) ? { "Access-Control-Allow-Origin": origin } : {}),
+    "Access-Control-Allow-Origin": "*",
   };
 
   const respond = (status: number, payload: Record<string, unknown>) =>
     new Response(JSON.stringify(payload), { status, headers: corsHeaders });
 
-  if (!origin || !allowedOrigins.includes(origin)) {
-    return respond(403, { success: false, error: "BROKER_PORTAL_ORIGIN_DENIED" });
-  }
   if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
     return respond(503, { success: false, error: "BROKER_MISSION_BRIDGE_NOT_CONFIGURED" });
   }
@@ -165,20 +157,14 @@ async function handleBrokerMissionTicket(request: Request, env: Env): Promise<Re
 
 
 async function handleBrokerTeamManagement(request: Request, env: Env): Promise<Response> {
-  const origin = request.headers.get("Origin") || "";
-  const allowedOrigins = (env.BROKER_PORTAL_ORIGINS || "https://broker.15dwings.com.ng").split(",").map((v) => v.trim()).filter(Boolean);
   const headers = {
     "Content-Type": "application/json",
     "Cache-Control": "no-store",
-    "Vary": "Origin",
-    ...(allowedOrigins.includes(origin) ? { "Access-Control-Allow-Origin": origin } : {}),
+    "Access-Control-Allow-Origin": "*",
   };
   const respond = (status: number, payload: Record<string, unknown>) =>
     new Response(JSON.stringify(payload), { status, headers });
 
-  if (!origin || !allowedOrigins.includes(origin)) {
-    return respond(403, { success: false, error: "BROKER_PORTAL_ORIGIN_DENIED" });
-  }
   if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
     return respond(503, { success: false, error: "BROKER_TEAM_SERVICE_NOT_CONFIGURED" });
   }
@@ -620,17 +606,11 @@ export default {
     // Public, non-secret configuration status for the authenticated broker dashboard.
     // This endpoint exposes only booleans and fixed API base URLs, never secret values.
     if (url.pathname === "/api/system/config" && request.method === "GET") {
-      const origin = request.headers.get("Origin") || "";
-      const allowedOrigins = (env.BROKER_PORTAL_ORIGINS || "https://broker.15dwings.com.ng").split(",").map(value => value.trim()).filter(Boolean);
       const headers = {
         "Content-Type": "application/json; charset=utf-8",
         "Cache-Control": "no-store",
-        "Vary": "Origin",
-        ...(allowedOrigins.includes(origin) ? { "Access-Control-Allow-Origin": origin } : {}),
+        "Access-Control-Allow-Origin": "*",
       };
-      if (!origin || !allowedOrigins.includes(origin)) {
-        return new Response(JSON.stringify({ ok: false, error: "BROKER_PORTAL_ORIGIN_DENIED" }), { status: 403, headers });
-      }
       const supabaseUrlReady = Boolean(env.SUPABASE_URL);
       const supabaseKeyReady = Boolean(env.SUPABASE_SERVICE_ROLE_KEY);
       const mailRelayReady = Boolean(env.GAS_WEBHOOK_URL);
