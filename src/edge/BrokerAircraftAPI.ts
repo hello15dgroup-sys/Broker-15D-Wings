@@ -22,14 +22,12 @@ const numeric = (value: unknown, fallbackValue: number) => {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallbackValue;
 };
 const clean = (value: unknown) => String(value ?? "").trim();
-const send = (status: number, body: unknown, origin: string) => new Response(JSON.stringify(body), {
+const send = (status: number, body: unknown) => new Response(JSON.stringify(body), {
   status,
-  headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Vary": "Origin", ...(origin ? { "Access-Control-Allow-Origin": origin } : {}) },
+  headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" },
 });
 
-async function identity(request: Request, env: Env, origin: string) {
-  const allowed = (env.BROKER_PORTAL_ORIGINS || "https://broker.15dwings.com.ng").split(",").map(v => v.trim()).filter(Boolean);
-  if (!origin || !allowed.includes(origin)) throw Object.assign(new Error("BROKER_PORTAL_ORIGIN_DENIED"), { status: 403 });
+async function identity(request: Request, env: Env) {
   if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) throw Object.assign(new Error("BROKER_MISSION_BRIDGE_NOT_CONFIGURED"), { status: 503 });
   const token = (request.headers.get("Authorization") || "").match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
   if (!token) throw Object.assign(new Error("BROKER_AUTH_REQUIRED"), { status: 401 });
@@ -100,13 +98,12 @@ async function airportSearch(query: string, env: Env, request: Request) {
   const q = clean(query);
   if (q.length < 2) return [];
   const bearer = (request.headers.get("Authorization") || "").match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
-  const origin = request.headers.get("Origin") || "";
-  if (!bearer || !origin) throw Object.assign(new Error("BROKER_AUTH_REQUIRED"), { status: 401 });
+  if (!bearer) throw Object.assign(new Error("BROKER_AUTH_REQUIRED"), { status: 401 });
   const endpoint = new URL("https://broker-airfields/api/v1/airports/search");
   endpoint.searchParams.set("q", q);
   const response = await env.AIRFIELDS.fetch(new Request(endpoint.toString(), {
     method: "GET",
-    headers: { Accept: "application/json", Authorization: `Bearer ${bearer}`, Origin: origin },
+    headers: { Accept: "application/json", Authorization: `Bearer ${bearer}` },
   }));
   if (!response.ok) {
     const status = response.status === 401 || response.status === 403 ? 403 : 502;
@@ -141,34 +138,33 @@ function haversine(a: any, b: any) {
 }
 
 export async function handleBrokerAircraftAPI(request: Request, env: Env): Promise<Response> {
-  const origin = request.headers.get("Origin") || "";
   try {
-    const { admin, user, brokerId } = await identity(request, env, origin);
+    const { admin, user, brokerId } = await identity(request, env);
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/api/broker/aircraft/usage") {
       const { data, error } = await admin.from("broker_quote_usage").select("quotes_used,quote_limit").eq("broker_id", brokerId).maybeSingle();
       if (error) throw Object.assign(new Error("QUOTE_USAGE_UNAVAILABLE"), { status: 503 });
       const used = Number(data?.quotes_used || 0);
-      return send(200, { ok: true, used, limit: Number(data?.quote_limit || LIMIT), remaining: Math.max(0, Number(data?.quote_limit || LIMIT) - used) }, origin);
+      return send(200, { ok: true, used, limit: Number(data?.quote_limit || LIMIT), remaining: Math.max(0, Number(data?.quote_limit || LIMIT) - used) });
     }
     if (request.method === "GET" && url.pathname === "/api/broker/aircraft/search") {
       const q = clean(url.searchParams.get("q"));
-      if (q.length < 2) return send(200, { ok: true, aircraft: [] }, origin);
+      if (q.length < 2) return send(200, { ok: true, aircraft: [] });
       const aircraft = await loadAircraft(admin, q);
-      return send(200, { ok: true, aircraft: aircraft.slice(0, 30) }, origin);
+      return send(200, { ok: true, aircraft: aircraft.slice(0, 30) });
     }
     if (request.method === "GET" && url.pathname === "/api/broker/aircraft/airports") {
       const q = clean(url.searchParams.get("q"));
-      if (q.length < 2) return send(200, { ok: true, airports: [] }, origin);
+      if (q.length < 2) return send(200, { ok: true, airports: [] });
       const airports = await airportSearch(q, env, request);
       const needle = q.toLowerCase();
-      return send(200, { ok: true, airports: airports.filter(a => [a.code,a.name,a.city,a.country].join(" ").toLowerCase().includes(needle)).slice(0, 12) }, origin);
+      return send(200, { ok: true, airports: airports.filter(a => [a.code,a.name,a.city,a.country].join(" ").toLowerCase().includes(needle)).slice(0, 12) });
     }
     if (request.method === "POST" && url.pathname === "/api/broker/mission/consume") {
       const body = await request.json() as any;
       const missionCode = clean(body.mission_code || body.missionCode).slice(0, 80);
       if (!missionCode || !/^[A-Za-z0-9-]{5,80}$/.test(missionCode)) {
-        return send(400, { ok: false, error: "MISSION_CODE_REQUIRED" }, origin);
+        return send(400, { ok: false, error: "MISSION_CODE_REQUIRED" });
       }
       const quoteId = crypto.randomUUID();
       const snapshot = {
@@ -181,12 +177,12 @@ export async function handleBrokerAircraftAPI(request: Request, env: Env): Promi
         p_quote_snapshot: snapshot,
       });
       if (error) {
-        if (String(error.message || "").includes("BROKER_QUOTE_LIMIT_REACHED")) return send(429, { ok: false, error: "BROKER_MISSION_CODE_LIMIT_REACHED", message: "This broker account has used all mission-code credits." }, origin);
+        if (String(error.message || "").includes("BROKER_QUOTE_LIMIT_REACHED")) return send(429, { ok: false, error: "BROKER_MISSION_CODE_LIMIT_REACHED", message: "This broker account has used all mission-code credits." });
         throw Object.assign(new Error("MISSION_CODE_CREDIT_COUNTER_NOT_CONFIGURED"), { status: 503, detail: error.message });
       }
       const row = Array.isArray(consumed) ? consumed[0] : consumed;
       const used = Number(row?.quotes_used || 0), limit = Number(row?.quote_limit || LIMIT);
-      return send(200, { ok: true, mission_code: missionCode, usage: { used, limit, remaining: Math.max(0, limit - used) } }, origin);
+      return send(200, { ok: true, mission_code: missionCode, usage: { used, limit, remaining: Math.max(0, limit - used) } });
     }
     if (request.method === "POST" && url.pathname === "/api/broker/aircraft/estimate") {
       const body = await request.json() as any;
@@ -195,7 +191,7 @@ export async function handleBrokerAircraftAPI(request: Request, env: Env): Promi
       const departure = new Date(body.departure_timestamptz);
       const pax = Math.max(1, Math.floor(Number(body.passengers || 1)));
       if (!originAirport || !destinationAirport || !Number.isFinite(Number(originAirport.lat)) || !Number.isFinite(Number(destinationAirport.lat)) || !Number.isFinite(departure.getTime())) {
-        return send(400, { ok: false, error: "ROUTE_AND_DEPARTURE_REQUIRED" }, origin);
+        return send(400, { ok: false, error: "ROUTE_AND_DEPARTURE_REQUIRED" });
       }
       const { data: usage, error: usageError } = await admin.from("broker_quote_usage").select("quotes_used,quote_limit").eq("broker_id", brokerId).maybeSingle();
       if (usageError) throw Object.assign(new Error("QUOTE_USAGE_UNAVAILABLE"), { status: 503 });
@@ -212,9 +208,9 @@ export async function handleBrokerAircraftAPI(request: Request, env: Env): Promi
       const category = String(body.aircraft_category || aircraft?.category || "LIGHT").toUpperCase();
       const reference = fallback[category as keyof typeof fallback] || fallback.LIGHT;
       aircraft = aircraft || { model: reference.label, category, category_label: reference.label, seats: reference.seats, range_km: reference.range, speed_kmh: reference.speed, hourly_rate_usd: reference.rate, rate_source: "CATEGORY_REFERENCE", image_url: null };
-      if (pax > aircraft.seats) return send(422, { ok: false, error: "CAPACITY_EXCEEDED", message: "This aircraft is not large enough for the passenger count.", aircraft_capacity: aircraft.seats }, origin);
+      if (pax > aircraft.seats) return send(422, { ok: false, error: "CAPACITY_EXCEEDED", message: "This aircraft is not large enough for the passenger count.", aircraft_capacity: aircraft.seats });
       const hoursAhead = (departure.getTime() - Date.now()) / 3600000;
-      if (hoursAhead < 72) return send(422, { ok: false, error: "NOTICE_UNDER_72_HOURS", message: "This estimate tool is for departures at least 72 hours away. Use the urgent booking lane for earlier departures." }, origin);
+      if (hoursAhead < 72) return send(422, { ok: false, error: "NOTICE_UNDER_72_HOURS", message: "This estimate tool is for departures at least 72 hours away. Use the urgent booking lane for earlier departures." });
       const distanceKm = Math.round(haversine(originAirport, destinationAirport));
       const directHours = distanceKm / aircraft.speed_kmh;
       const techStops = Math.max(0, Math.ceil(distanceKm / aircraft.range_km) - 1);
@@ -233,10 +229,10 @@ export async function handleBrokerAircraftAPI(request: Request, env: Env): Promi
         pricing_source: aircraft.rate_source,
         usage: { used: usedBefore, limit, remaining: Math.max(0, limit - usedBefore) },
         disclaimer: "Preliminary broker estimate only. No mission-code credit is consumed by an estimate. Final operator pricing may change with aircraft availability, repositioning, permits, fuel, handling, taxes and market conditions."
-      }, origin);
+      });
     }
-    return send(404, { ok: false, error: "BROKER_AIRCRAFT_ROUTE_NOT_FOUND" }, origin);
+    return send(404, { ok: false, error: "BROKER_AIRCRAFT_ROUTE_NOT_FOUND" });
   } catch (error: any) {
-    return send(Number(error?.status || 500), { ok: false, error: error?.message || "BROKER_AIRCRAFT_SERVICE_FAILED", ...(error?.detail ? { detail: error.detail } : {}) }, origin);
+    return send(Number(error?.status || 500), { ok: false, error: error?.message || "BROKER_AIRCRAFT_SERVICE_FAILED", ...(error?.detail ? { detail: error.detail } : {}) });
   }
 }
