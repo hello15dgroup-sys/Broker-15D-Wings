@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Search, Plane, MapPin, Gauge, Users, ArrowRight, Loader2, CheckCircle2 } from "lucide-react";
 import { supabase } from "../../lib/supabase";
 
@@ -7,6 +8,65 @@ type AircraftOption = {
   seats: number; range_km: number; speed_kmh: number; hourly_rate_usd: number; image_url?: string | null; rate_source?: string;
 };
 type Airport = { code: string; name: string; city: string; country: string; lat: number; lon: number };
+const SEED_AIRPORTS: Airport[] = [
+  { code: "LOS", name: "Murtala Muhammed International Airport", city: "Lagos", country: "Nigeria", lat: 6.57737, lon: 3.32116 },
+  { code: "ABV", name: "Nnamdi Azikiwe International Airport", city: "Abuja", country: "Nigeria", lat: 9.0068, lon: 7.2631 },
+  { code: "PHC", name: "Port Harcourt International Airport", city: "Port Harcourt", country: "Nigeria", lat: 5.0155, lon: 6.9496 },
+  { code: "KAN", name: "Mallam Aminu Kano International Airport", city: "Kano", country: "Nigeria", lat: 12.0476, lon: 8.5246 },
+  { code: "ENU", name: "Akanu Ibiam International Airport", city: "Enugu", country: "Nigeria", lat: 6.4743, lon: 7.5619 },
+  { code: "AKR", name: "Akure Airport", city: "Akure", country: "Nigeria", lat: 7.2468, lon: 5.301 },
+];
+
+async function searchAirports(query: string): Promise<Airport[]> {
+  const trimmed = query.trim();
+  if (trimmed.length < 2) return [];
+  const needle = trimmed.toUpperCase();
+  const localMatches = SEED_AIRPORTS.filter(airport =>
+    [airport.code, airport.name, airport.city, airport.country]
+      .some(value => value.toUpperCase().includes(needle))
+  );
+  try {
+    const response = await fetch(`https://airfields.15d.name.ng/?q=${encodeURIComponent(trimmed)}`, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+    });
+    if (!response.ok) throw new Error(`Airfields service returned HTTP ${response.status}`);
+    const payload = await response.json() as Record<string, any>;
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      throw new Error("Airfields service returned an invalid response.");
+    }
+    const networkMatches = Object.entries(payload).map(([code, value]: [string, any]) => ({
+      code: code.toUpperCase(),
+      name: value?.name || "",
+      city: value?.city || "",
+      country: value?.country || "",
+      lat: Number(value?.lat),
+      lon: Number(value?.lon),
+    })).filter(airport =>
+      airport.code && Number.isFinite(airport.lat) && Number.isFinite(airport.lon)
+    );
+    const merged = new Map<string, Airport>();
+    localMatches.forEach(airport => merged.set(airport.code, airport));
+    networkMatches.forEach(airport => merged.set(airport.code, airport));
+    return Array.from(merged.values());
+  } catch (error) {
+    console.warn("[Airfield search] Live lookup unavailable; using local airport matches.", error);
+    return localMatches;
+  }
+}
+
+function useAirportSearch(query: string, selected: Airport | null) {
+  const trimmed = query.trim();
+  return useQuery({
+    queryKey: ["airports", trimmed.toUpperCase()],
+    queryFn: () => searchAirports(trimmed),
+    enabled: trimmed.length >= 2 && !(selected && trimmed === `${selected.code} | ${selected.name.toUpperCase()}`),
+    staleTime: 1000 * 60 * 30,
+    gcTime: 1000 * 60 * 60,
+    placeholderData: previousData => previousData,
+  });
+}
+
 type Props = {
   category: string; onCategoryChange: (category: string) => void;
   from: string; to: string; onFromChange: (code: string) => void; onToChange: (code: string) => void;
@@ -36,12 +96,6 @@ async function brokerFetch(path: string, init?: RequestInit) {
 export const AircraftDiscoveryPanel: React.FC<Props> = ({ category, onCategoryChange, from, to, onFromChange, onToChange, onAirportChange, onAircraftChange, onUsageChange, usageRefreshKey = 0 }) => {
   const [originQuery, setOriginQuery] = useState(from);
   const [destinationQuery, setDestinationQuery] = useState(to);
-  const [originOptions, setOriginOptions] = useState<Airport[]>([]);
-  const [destinationOptions, setDestinationOptions] = useState<Airport[]>([]);
-  const [originSearchState, setOriginSearchState] = useState<"idle" | "searching" | "results" | "empty" | "error">("idle");
-  const [destinationSearchState, setDestinationSearchState] = useState<"idle" | "searching" | "results" | "empty" | "error">("idle");
-  const [originSearchError, setOriginSearchError] = useState("");
-  const [destinationSearchError, setDestinationSearchError] = useState("");
   const [origin, setOrigin] = useState<Airport | null>(null);
   const [destination, setDestination] = useState<Airport | null>(null);
   const [aircraftQuery, setAircraftQuery] = useState("");
@@ -62,48 +116,18 @@ export const AircraftDiscoveryPanel: React.FC<Props> = ({ category, onCategoryCh
     return () => { live = false; };
   }, [usageRefreshKey]);
 
-  useEffect(() => {
-    const query = originQuery.trim();
-    if (origin && query === `${origin.code} · ${origin.city}`) { setOriginOptions([]); setOriginSearchState("idle"); setOriginSearchError(""); return; }
-    if (query.length < 2) { setOriginOptions([]); setOriginSearchState("idle"); setOriginSearchError(""); return; }
-    let live = true;
-    setOriginSearchState("searching"); setOriginSearchError("");
-    const timer = window.setTimeout(() => brokerFetch("/api/broker/aircraft/airports?q=" + encodeURIComponent(query))
-      .then(v => {
-        if (!live) return;
-        const airports = Array.isArray(v.airports) ? v.airports : [];
-        setOriginOptions(airports);
-        setOriginSearchState(airports.length ? "results" : "empty");
-      })
-      .catch((error: any) => {
-        if (!live) return;
-        setOriginOptions([]);
-        setOriginSearchError(error?.message || "Airport search failed. Please try again.");
-        setOriginSearchState("error");
-      }), 250);
-    return () => { live = false; window.clearTimeout(timer); };
-  }, [originQuery, origin]);
-  useEffect(() => {
-    const query = destinationQuery.trim();
-    if (destination && query === `${destination.code} · ${destination.city}`) { setDestinationOptions([]); setDestinationSearchState("idle"); setDestinationSearchError(""); return; }
-    if (query.length < 2) { setDestinationOptions([]); setDestinationSearchState("idle"); setDestinationSearchError(""); return; }
-    let live = true;
-    setDestinationSearchState("searching"); setDestinationSearchError("");
-    const timer = window.setTimeout(() => brokerFetch("/api/broker/aircraft/airports?q=" + encodeURIComponent(query))
-      .then(v => {
-        if (!live) return;
-        const airports = Array.isArray(v.airports) ? v.airports : [];
-        setDestinationOptions(airports);
-        setDestinationSearchState(airports.length ? "results" : "empty");
-      })
-      .catch((error: any) => {
-        if (!live) return;
-        setDestinationOptions([]);
-        setDestinationSearchError(error?.message || "Airport search failed. Please try again.");
-        setDestinationSearchState("error");
-      }), 250);
-    return () => { live = false; window.clearTimeout(timer); };
-  }, [destinationQuery, destination]);
+  const originAirportSearch = useAirportSearch(originQuery, origin);
+  const destinationAirportSearch = useAirportSearch(destinationQuery, destination);
+  const originOptions = originAirportSearch.data ?? [];
+  const destinationOptions = destinationAirportSearch.data ?? [];
+  const originSearchState = originQuery.trim().length < 2 ? "idle"
+    : originAirportSearch.isFetching && !originAirportSearch.data ? "searching"
+    : originOptions.length ? "results" : "empty";
+  const destinationSearchState = destinationQuery.trim().length < 2 ? "idle"
+    : destinationAirportSearch.isFetching && !destinationAirportSearch.data ? "searching"
+    : destinationOptions.length ? "results" : "empty";
+  const originSearchError = "";
+  const destinationSearchError = "";
   useEffect(() => {
     if (aircraftQuery.trim().length < 2) { setAircraftOptions([]); setCatalogueError(""); return; }
     let live = true; const timer = window.setTimeout(() => brokerFetch("/api/broker/aircraft/search?q=" + encodeURIComponent(aircraftQuery.trim()))
@@ -113,8 +137,8 @@ export const AircraftDiscoveryPanel: React.FC<Props> = ({ category, onCategoryCh
   }, [aircraftQuery]);
 
   const activeClass = useMemo(() => classes.find(c => c.id === category) || classes[0], [category]);
-  const chooseOrigin = (airport: Airport) => { setOrigin(airport); setOriginQuery(`${airport.code} · ${airport.city}`); onFromChange(airport.code); setOriginOptions([]); onAirportChange(airport, destination); };
-  const chooseDestination = (airport: Airport) => { setDestination(airport); setDestinationQuery(`${airport.code} · ${airport.city}`); onToChange(airport.code); setDestinationOptions([]); onAirportChange(origin, airport); };
+  const chooseOrigin = (airport: Airport) => { setOrigin(airport); setOriginQuery(`${airport.code} | ${airport.name.toUpperCase()}`); onFromChange(airport.code); onAirportChange(airport, destination); };
+  const chooseDestination = (airport: Airport) => { setDestination(airport); setDestinationQuery(`${airport.code} | ${airport.name.toUpperCase()}`); onToChange(airport.code); onAirportChange(origin, airport); };
   const chooseAircraft = (aircraft: AircraftOption) => { setSelectedAircraft(aircraft); onCategoryChange(aircraft.category); onAircraftChange(aircraft); setAircraftQuery(aircraft.model); setAircraftOptions([]); };
 
   return <section className="space-y-5 rounded-3xl border border-violet-100 bg-white p-4 shadow-sm sm:p-5">
@@ -125,9 +149,9 @@ export const AircraftDiscoveryPanel: React.FC<Props> = ({ category, onCategoryCh
     <div className="grid gap-3 sm:grid-cols-2">
       <div className="relative min-w-0"><label htmlFor="broker-origin-airport" className="mb-1.5 block text-xs font-semibold text-slate-700">From · airport or city</label><div className="flex items-center gap-2 rounded-xl border border-slate-200 px-3"><MapPin className="h-4 w-4 shrink-0 text-violet-600"/><input id="broker-origin-airport" autoComplete="off" role="combobox" aria-autocomplete="list" aria-expanded={originOptions.length > 0} value={originQuery} onChange={e => { setOriginQuery(e.target.value); setOrigin(null); onAirportChange(null, destination); }} className="w-full min-w-0 py-3 text-base outline-none" placeholder="Search Lagos, LOS…" /></div>
         {originSearchState === "searching" && <p className="mt-1.5 flex items-center gap-1.5 text-xs text-violet-700"><Loader2 className="h-3.5 w-3.5 animate-spin"/>Searching airports…</p>}
-        {originSearchState === "empty" && <p className="mt-1.5 text-xs text-slate-500">No airports found. Try a city name or IATA code.</p>}
+        {originSearchState === "empty" && <p className="mt-1.5 text-xs text-slate-500">No matching airports found. Try a city name or 3-letter code.</p>}
         {originSearchState === "error" && <p role="alert" className="mt-1.5 text-xs text-rose-700">Airport search failed: {originSearchError}</p>}
-        {originOptions.length > 0 && <div role="listbox" className="absolute left-0 right-0 z-40 mt-1 max-h-60 overflow-auto rounded-xl border border-slate-200 bg-white p-1 shadow-xl">{originOptions.map(a => <button type="button" role="option" aria-selected={origin?.code === a.code} key={a.code} onClick={() => chooseOrigin(a)} className="flex w-full items-start gap-2 rounded-lg p-3 text-left hover:bg-violet-50 focus:bg-violet-50 focus:outline-none"><strong className="w-10 shrink-0 text-sm text-violet-700">{a.code}</strong><span className="min-w-0"><span className="block text-sm font-semibold text-slate-900">{a.name}</span><span className="block text-xs text-slate-500">{a.city}, {a.country}</span></span></button>)}</div>}
+        {originOptions.length > 0 && <div role="listbox" className="absolute left-0 right-0 z-40 mt-1 max-h-60 overflow-auto rounded-xl border border-slate-200 bg-white p-1 shadow-xl">{originOptions.map(a => <button type="button" role="option" aria-selected={origin?.code === a.code} key={a.code} onClick={() => chooseOrigin(a)} className="flex w-full items-start gap-2 rounded-lg p-3 text-left hover:bg-violet-50 focus:bg-violet-50 focus:outline-none"><strong className="w-10 shrink-0 text-sm text-violet-700">{a.code}</strong><span className="min-w-0"><span className="block text-sm font-semibold text-slate-900">{a.name}</span><span className="block text-xs text-slate-500">{a.city}, {a.country}</span><span className="block text-[10px] text-slate-400">{a.lat.toFixed(2)}° · {a.lon.toFixed(2)}°</span></span></button>)}</div>}
       </div>
       <div className="relative min-w-0"><label htmlFor="broker-destination-airport" className="mb-1.5 block text-xs font-semibold text-slate-700">To · airport or city</label><div className="flex items-center gap-2 rounded-xl border border-slate-200 px-3"><MapPin className="h-4 w-4 shrink-0 text-violet-600"/><input id="broker-destination-airport" autoComplete="off" role="combobox" aria-autocomplete="list" aria-expanded={destinationOptions.length > 0} value={destinationQuery} onChange={e => { setDestinationQuery(e.target.value); setDestination(null); onAirportChange(origin, null); }} className="w-full min-w-0 py-3 text-base outline-none" placeholder="Search London, LHR…" /></div>
         {destinationSearchState === "searching" && <p className="mt-1.5 flex items-center gap-1.5 text-xs text-violet-700"><Loader2 className="h-3.5 w-3.5 animate-spin"/>Searching airports…</p>}
