@@ -111,23 +111,26 @@ function normalizeAirfields(raw: any) {
   })).filter(a => a.code && Number.isFinite(a.lat) && Number.isFinite(a.lon));
 }
 
-async function callAirfieldsWorker(query: string, env: Env) {
-  if (!env.AIRFIELDS_WORKER) throw Object.assign(new Error("AIRFIELDS_WORKER_NOT_CONFIGURED"), { status: 503 });
-  const url = new URL("https://airfields.15thdlogistics.workers.dev/");
+async function callAirfieldsWorker(query: string) {
+  const url = new URL("https://airfields.15d.name.ng/");
   url.searchParams.set("q", query);
-  const response = await env.AIRFIELDS_WORKER.fetch(new Request(url.toString(), { headers: { Accept: "application/json" } }));
-  if (!response.ok) throw Object.assign(new Error("AIRFIELD_SEARCH_UNAVAILABLE"), { status: 502, detail: `AIRFIELDS worker returned ${response.status}` });
+  const response = await fetch(url.toString(), {
+    method: "GET",
+    headers: { Accept: "application/json" },
+    cf: { cacheTtl: 1800, cacheEverything: true },
+  } as any);
+  if (!response.ok) throw Object.assign(new Error("AIRFIELD_SEARCH_UNAVAILABLE"), { status: 502, detail: `Airfields service returned ${response.status}` });
   return normalizeAirfields(await response.json());
 }
 
-async function airportSearch(query: string, env: Env) {
-  return callAirfieldsWorker(query, env);
+async function airportSearch(query: string) {
+  return callAirfieldsWorker(query);
 }
 
-async function resolveAirport(input: any, env: Env) {
+async function resolveAirport(input: any) {
   const code = clean(typeof input === "string" ? input : input?.code).toUpperCase();
   if (!code) throw Object.assign(new Error("AIRPORT_CODE_REQUIRED"), { status: 422 });
-  const matches = await callAirfieldsWorker(code, env);
+  const matches = await callAirfieldsWorker(code);
   const airport = matches.find(item => item.code === code);
   if (!airport) throw Object.assign(new Error("AIRPORT_NOT_FOUND"), { status: 422, detail: code });
   return airport;
@@ -159,7 +162,7 @@ export async function handleBrokerAircraftAPI(request: Request, env: Env): Promi
     if (request.method === "GET" && url.pathname === "/api/broker/aircraft/airports") {
       const q = clean(url.searchParams.get("q"));
       if (q.length < 2) return send(200, { ok: true, airports: [] }, origin);
-      const airports = await airportSearch(q, env);
+      const airports = await airportSearch(q);
       const needle = q.toLowerCase();
       return send(200, { ok: true, airports: airports.filter(a => [a.code,a.name,a.city,a.country].join(" ").toLowerCase().includes(needle)).slice(0, 12) }, origin);
     }
@@ -190,8 +193,8 @@ export async function handleBrokerAircraftAPI(request: Request, env: Env): Promi
       // Resolve both airports from AIRFIELDS. Browser coordinates are display-only;
       // authoritative distance, flight time, stops and pricing use worker coordinates.
       const [originAirport, destinationAirport] = await Promise.all([
-        resolveAirport(originInput, env),
-        resolveAirport(destinationInput, env),
+        resolveAirport(originInput),
+        resolveAirport(destinationInput),
       ]);
       if (originAirport.code === destinationAirport.code) {
         return send(422, { ok: false, error: "ORIGIN_AND_DESTINATION_MUST_DIFFER" }, origin);
