@@ -106,8 +106,6 @@ export const AircraftDiscoveryPanel: React.FC<Props> = ({ category, onCategoryCh
   const [busy, setBusy] = useState(false);
   const [catalogueError, setCatalogueError] = useState("");
 
-  useEffect(() => { setOriginQuery(from); }, [from]);
-  useEffect(() => { setDestinationQuery(to); }, [to]);
   useEffect(() => {
     let live = true;
     brokerFetch("/api/broker/aircraft/usage").then(v => {
@@ -126,8 +124,6 @@ export const AircraftDiscoveryPanel: React.FC<Props> = ({ category, onCategoryCh
   const destinationSearchState = destinationQuery.trim().length < 2 ? "idle"
     : destinationAirportSearch.isFetching && !destinationAirportSearch.data ? "searching"
     : destinationOptions.length ? "results" : "empty";
-  const originSearchError = "";
-  const destinationSearchError = "";
   useEffect(() => {
     if (aircraftQuery.trim().length < 2) { setAircraftOptions([]); setCatalogueError(""); return; }
     let live = true; const timer = window.setTimeout(() => brokerFetch("/api/broker/aircraft/search?q=" + encodeURIComponent(aircraftQuery.trim()))
@@ -150,14 +146,12 @@ export const AircraftDiscoveryPanel: React.FC<Props> = ({ category, onCategoryCh
       <div className="relative min-w-0"><label htmlFor="broker-origin-airport" className="mb-1.5 block text-xs font-semibold text-slate-700">From · airport or city</label><div className="flex items-center gap-2 rounded-xl border border-slate-200 px-3"><MapPin className="h-4 w-4 shrink-0 text-violet-600"/><input id="broker-origin-airport" autoComplete="off" role="combobox" aria-autocomplete="list" aria-expanded={originOptions.length > 0} value={originQuery} onChange={e => { setOriginQuery(e.target.value); setOrigin(null); onAirportChange(null, destination); }} className="w-full min-w-0 py-3 text-base outline-none" placeholder="Search Lagos, LOS…" /></div>
         {originSearchState === "searching" && <p className="mt-1.5 flex items-center gap-1.5 text-xs text-violet-700"><Loader2 className="h-3.5 w-3.5 animate-spin"/>Searching airports…</p>}
         {originSearchState === "empty" && <p className="mt-1.5 text-xs text-slate-500">No matching airports found. Try a city name or 3-letter code.</p>}
-        {originSearchState === "error" && <p role="alert" className="mt-1.5 text-xs text-rose-700">Airport search failed: {originSearchError}</p>}
         {originOptions.length > 0 && <div role="listbox" className="absolute left-0 right-0 z-40 mt-1 max-h-60 overflow-auto rounded-xl border border-slate-200 bg-white p-1 shadow-xl">{originOptions.map(a => <button type="button" role="option" aria-selected={origin?.code === a.code} key={a.code} onClick={() => chooseOrigin(a)} className="flex w-full items-start gap-2 rounded-lg p-3 text-left hover:bg-violet-50 focus:bg-violet-50 focus:outline-none"><strong className="w-10 shrink-0 text-sm text-violet-700">{a.code}</strong><span className="min-w-0"><span className="block text-sm font-semibold text-slate-900">{a.name}</span><span className="block text-xs text-slate-500">{a.city}, {a.country}</span><span className="block text-[10px] text-slate-400">{a.lat.toFixed(2)}° · {a.lon.toFixed(2)}°</span></span></button>)}</div>}
       </div>
       <div className="relative min-w-0"><label htmlFor="broker-destination-airport" className="mb-1.5 block text-xs font-semibold text-slate-700">To · airport or city</label><div className="flex items-center gap-2 rounded-xl border border-slate-200 px-3"><MapPin className="h-4 w-4 shrink-0 text-violet-600"/><input id="broker-destination-airport" autoComplete="off" role="combobox" aria-autocomplete="list" aria-expanded={destinationOptions.length > 0} value={destinationQuery} onChange={e => { setDestinationQuery(e.target.value); setDestination(null); onAirportChange(origin, null); }} className="w-full min-w-0 py-3 text-base outline-none" placeholder="Search London, LHR…" /></div>
         {destinationSearchState === "searching" && <p className="mt-1.5 flex items-center gap-1.5 text-xs text-violet-700"><Loader2 className="h-3.5 w-3.5 animate-spin"/>Searching airports…</p>}
         {destinationSearchState === "empty" && <p className="mt-1.5 text-xs text-slate-500">No airports found. Try a city name or IATA code.</p>}
-        {destinationSearchState === "error" && <p role="alert" className="mt-1.5 text-xs text-rose-700">Airport search failed: {destinationSearchError}</p>}
-        {destinationOptions.length > 0 && <div role="listbox" className="absolute left-0 right-0 z-40 mt-1 max-h-60 overflow-auto rounded-xl border border-slate-200 bg-white p-1 shadow-xl">{destinationOptions.map(a => <button type="button" role="option" aria-selected={destination?.code === a.code} key={a.code} onClick={() => chooseDestination(a)} className="flex w-full items-start gap-2 rounded-lg p-3 text-left hover:bg-violet-50 focus:bg-violet-50 focus:outline-none"><strong className="w-10 shrink-0 text-sm text-violet-700">{a.code}</strong><span className="min-w-0"><span className="block text-sm font-semibold text-slate-900">{a.name}</span><span className="block text-xs text-slate-500">{a.city}, {a.country}</span></span></button>)}</div>}
+        {destinationOptions.length > 0 && <div role="listbox" className="absolute left-0 right-0 z-40 mt-1 max-h-60 overflow-auto rounded-xl border border-slate-200 bg-white p-1 shadow-xl">{destinationOptions.map(a => <button type="button" role="option" aria-selected={destination?.code === a.code} key={a.code} onClick={() => chooseDestination(a)} className="flex w-full items-start gap-2 rounded-lg p-3 text-left hover:bg-violet-50 focus:bg-violet-50 focus:outline-none"><strong className="w-10 shrink-0 text-sm text-violet-700">{a.code}</strong><span className="min-w-0"><span className="block text-sm font-semibold text-slate-900">{a.name}</span><span className="block text-xs text-slate-500">{a.city}, {a.country}</span><span className="block text-[10px] text-slate-400">{a.lat.toFixed(2)}° · {a.lon.toFixed(2)}°</span></span></button>)}</div>}
       </div>
     </div>
     <div><div className="mb-2 flex items-center justify-between gap-2"><div><p className="text-sm font-bold text-slate-900">Choose an aircraft class</p><p className="text-[11px] text-slate-500">Examples help you compare. Live availability is checked separately.</p></div><span className="text-[10px] text-slate-400">4 classes</span></div>
