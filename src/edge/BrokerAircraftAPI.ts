@@ -96,31 +96,27 @@ async function loadAircraft(admin: any, query: string) {
   return rows.filter((a: any) => !needle || [a.model, a.manufacturer, a.category, a.category_label].join(" ").toLowerCase().includes(needle));
 }
 
-async function airportSearch(query: string, env: Env) {
+async function airportSearch(query: string) {
   const q = clean(query);
   if (q.length < 2) return [];
-  // Canonical AIRFIELDS Worker; response is an object keyed by IATA/ICAO code.
-  const base = (env.AIRFIELDS_API_URL || "https://airfields.15thdlogistics.workers.dev").replace(/\/+$/, "");
-  const endpoint = new URL(base + "/");
+  const endpoint = new URL("https://airfields.15d.name.ng/");
   endpoint.searchParams.set("q", q);
   const response = await fetch(endpoint.toString(), {
+    method: "GET",
     headers: { Accept: "application/json" },
     cf: { cacheTtl: 1800, cacheEverything: true },
   } as any);
-  if (!response.ok) throw Object.assign(new Error("AIRFIELD_SEARCH_UNAVAILABLE"), { status: 502, detail: `AIRFIELDS Worker returned ${response.status}` });
+  if (!response.ok) throw Object.assign(new Error("AIRFIELD_SEARCH_UNAVAILABLE"), { status: 502, detail: `Airfields service returned ${response.status}` });
   const raw = await response.json() as Record<string, any>;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw Object.assign(new Error("AIRFIELD_RESPONSE_INVALID"), { status: 502 });
-  return Object.entries(raw).map(([code, value]: [string, any]) => {
-    const lat = Number(value?.lat ?? value?.latitude);
-    const lon = Number(value?.lon ?? value?.longitude);
-    return {
-      code: clean(value?.code || code).toUpperCase(),
-      name: clean(value?.name),
-      city: clean(value?.city),
-      country: clean(value?.country),
-      lat, lon,
-    };
-  }).filter(a => a.code && Number.isFinite(a.lat) && a.lat >= -90 && a.lat <= 90 && Number.isFinite(a.lon) && a.lon >= -180 && a.lon <= 180);
+  return Object.entries(raw).map(([code, value]: [string, any]) => ({
+    code: code.toUpperCase(),
+    name: clean(value?.name),
+    city: clean(value?.city),
+    country: clean(value?.country),
+    lat: Number(value?.lat),
+    lon: Number(value?.lon),
+  })).filter(a => a.code && Number.isFinite(a.lat) && a.lat >= -90 && a.lat <= 90 && Number.isFinite(a.lon) && a.lon >= -180 && a.lon <= 180);
 }
 const radians = (v: number) => v * Math.PI / 180;
 function haversine(a: any, b: any) {
@@ -149,7 +145,7 @@ export async function handleBrokerAircraftAPI(request: Request, env: Env): Promi
     if (request.method === "GET" && url.pathname === "/api/broker/aircraft/airports") {
       const q = clean(url.searchParams.get("q"));
       if (q.length < 2) return send(200, { ok: true, airports: [] }, origin);
-      const airports = await airportSearch(q, env);
+      const airports = await airportSearch(q);
       const needle = q.toLowerCase();
       return send(200, { ok: true, airports: airports.filter(a => [a.code,a.name,a.city,a.country].join(" ").toLowerCase().includes(needle)).slice(0, 12) }, origin);
     }
@@ -179,12 +175,26 @@ export async function handleBrokerAircraftAPI(request: Request, env: Env): Promi
     }
     if (request.method === "POST" && url.pathname === "/api/broker/aircraft/estimate") {
       const body = await request.json() as any;
-      const originAirport = body.origin;
-      const destinationAirport = body.destination;
+      const requestedOriginCode = clean(body.origin?.code).toUpperCase();
+      const requestedDestinationCode = clean(body.destination?.code).toUpperCase();
       const departure = new Date(body.departure_timestamptz);
       const pax = Math.max(1, Math.floor(Number(body.passengers || 1)));
-      if (!originAirport || !destinationAirport || !Number.isFinite(Number(originAirport.lat)) || !Number.isFinite(Number(destinationAirport.lat)) || !Number.isFinite(departure.getTime())) {
+      if (!requestedOriginCode || !requestedDestinationCode || !Number.isFinite(departure.getTime())) {
         return send(400, { ok: false, error: "ROUTE_AND_DEPARTURE_REQUIRED" }, origin);
+      }
+      if (requestedOriginCode === requestedDestinationCode) {
+        return send(400, { ok: false, error: "ORIGIN_AND_DESTINATION_MUST_DIFFER" }, origin);
+      }
+      // Browser coordinates are display/selection data only. Resolve both codes
+      // again from the authoritative Airfields registry before any calculation.
+      const [originMatches, destinationMatches] = await Promise.all([
+        airportSearch(requestedOriginCode),
+        airportSearch(requestedDestinationCode),
+      ]);
+      const originAirport = originMatches.find(airport => airport.code === requestedOriginCode);
+      const destinationAirport = destinationMatches.find(airport => airport.code === requestedDestinationCode);
+      if (!originAirport || !destinationAirport) {
+        return send(422, { ok: false, error: "AIRPORT_CODE_UNRESOLVED", message: "One or both selected airports could not be verified by the airfields registry." }, origin);
       }
       const { data: usage, error: usageError } = await admin.from("broker_quote_usage").select("quotes_used,quote_limit").eq("broker_id", brokerId).maybeSingle();
       if (usageError) throw Object.assign(new Error("QUOTE_USAGE_UNAVAILABLE"), { status: 503 });
