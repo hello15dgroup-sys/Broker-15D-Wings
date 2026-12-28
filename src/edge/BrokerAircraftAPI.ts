@@ -94,41 +94,43 @@ async function loadAircraft(admin: any, query: string) {
   return rows.filter((a: any) => !needle || [a.model, a.manufacturer, a.category, a.category_label].join(" ").toLowerCase().includes(needle));
 }
 
-async function airportSearch(query: string, env: Env, request: Request) {
+async function airportSearch(query: string) {
   const q = clean(query);
   if (q.length < 2) return [];
-  const bearer = (request.headers.get("Authorization") || "").match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
-  if (!bearer) throw Object.assign(new Error("BROKER_AUTH_REQUIRED"), { status: 401 });
-  const endpoint = new URL("https://broker-airfields/api/v1/airports/search");
+  const endpoint = new URL("https://airfields.15d.name.ng/");
   endpoint.searchParams.set("q", q);
-  const response = await env.AIRFIELDS.fetch(new Request(endpoint.toString(), {
+  const response = await fetch(endpoint.toString(), {
     method: "GET",
-    headers: { Accept: "application/json", Authorization: `Bearer ${bearer}` },
-  }));
-  if (!response.ok) {
-    const status = response.status === 401 || response.status === 403 ? 403 : 502;
-    throw Object.assign(new Error("AIRFIELD_SEARCH_UNAVAILABLE"), {
-      status, detail: `Broker Airfields service returned ${response.status}`,
-    });
-  }
-  const payload = await response.json() as { success?: boolean; data?: Array<Record<string, any>> };
-  if (!payload?.success || !Array.isArray(payload.data)) {
+    headers: { Accept: "application/json" },
+    cf: { cacheTtl: 1800, cacheEverything: true },
+  } as any);
+  if (!response.ok) throw Object.assign(new Error("AIRFIELD_SEARCH_UNAVAILABLE"), {
+    status: 502, detail: `Airfields service returned ${response.status}`,
+  });
+  const raw = await response.json() as Record<string, any>;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw Object.assign(new Error("AIRFIELD_RESPONSE_INVALID"), { status: 502 });
   }
-  return payload.data.map((row) => {
-    const lat = Number(row.latitude_deg);
-    const lon = Number(row.longitude_deg);
-    return {
-      code: clean(row.iata_code || row.icao_code || row.gps_code || row.ident).toUpperCase(),
-      name: clean(row.name),
-      city: clean(row.municipality),
-      country: clean(row.country_name),
-      lat, lon,
-    };
-  }).filter((airport) =>
+  return Object.entries(raw).map(([code, value]: [string, any]) => ({
+    code: code.toUpperCase(),
+    name: clean(value?.name),
+    city: clean(value?.city),
+    country: clean(value?.country),
+    lat: Number(value?.lat),
+    lon: Number(value?.lon),
+  })).filter(airport =>
     airport.code && Number.isFinite(airport.lat) && airport.lat >= -90 && airport.lat <= 90 &&
     Number.isFinite(airport.lon) && airport.lon >= -180 && airport.lon <= 180
   );
+}
+
+async function resolveAirport(input: any) {
+  const code = clean(typeof input === "string" ? input : input?.code).toUpperCase();
+  if (!code) throw Object.assign(new Error("AIRPORT_CODE_REQUIRED"), { status: 422 });
+  const matches = await airportSearch(code);
+  const airport = matches.find(item => item.code === code);
+  if (!airport) throw Object.assign(new Error("AIRPORT_NOT_FOUND"), { status: 422, detail: code });
+  return airport;
 }
 const radians = (v: number) => v * Math.PI / 180;
 function haversine(a: any, b: any) {
@@ -156,7 +158,7 @@ export async function handleBrokerAircraftAPI(request: Request, env: Env): Promi
     if (request.method === "GET" && url.pathname === "/api/broker/aircraft/airports") {
       const q = clean(url.searchParams.get("q"));
       if (q.length < 2) return send(200, { ok: true, airports: [] });
-      const airports = await airportSearch(q, env, request);
+      const airports = await airportSearch(q);
       const needle = q.toLowerCase();
       return send(200, { ok: true, airports: airports.filter(a => [a.code,a.name,a.city,a.country].join(" ").toLowerCase().includes(needle)).slice(0, 12) });
     }
@@ -186,12 +188,21 @@ export async function handleBrokerAircraftAPI(request: Request, env: Env): Promi
     }
     if (request.method === "POST" && url.pathname === "/api/broker/aircraft/estimate") {
       const body = await request.json() as any;
-      const originAirport = body.origin;
-      const destinationAirport = body.destination;
+      const originInput = body.origin;
+      const destinationInput = body.destination;
       const departure = new Date(body.departure_timestamptz);
       const pax = Math.max(1, Math.floor(Number(body.passengers || 1)));
-      if (!originAirport || !destinationAirport || !Number.isFinite(Number(originAirport.lat)) || !Number.isFinite(Number(destinationAirport.lat)) || !Number.isFinite(departure.getTime())) {
+      if (!originInput || !destinationInput || !Number.isFinite(departure.getTime())) {
         return send(400, { ok: false, error: "ROUTE_AND_DEPARTURE_REQUIRED" });
+      }
+      // Resolve both selected airport codes again. Browser coordinates are display
+      // data only and are never authoritative for route distance or quote pricing.
+      const [originAirport, destinationAirport] = await Promise.all([
+        resolveAirport(originInput),
+        resolveAirport(destinationInput),
+      ]);
+      if (originAirport.code === destinationAirport.code) {
+        return send(422, { ok: false, error: "ORIGIN_AND_DESTINATION_MUST_DIFFER" });
       }
       const { data: usage, error: usageError } = await admin.from("broker_quote_usage").select("quotes_used,quote_limit").eq("broker_id", brokerId).maybeSingle();
       if (usageError) throw Object.assign(new Error("QUOTE_USAGE_UNAVAILABLE"), { status: 503 });
