@@ -1,0 +1,21 @@
+name: Broker quality gate
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, "fix/**"]
+
+jobs:
+  build-and-typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: bun install --frozen-lockfile
+      - run: bun run lint
+      - run: bun run build
+      - name: Validate Cloudflare Worker configuration
+        run: bunx wrangler deploy --dry-run --outdir /tmp/broker-worker-dry-run

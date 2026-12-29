@@ -287,7 +287,7 @@ export const BrokerIOSNavigationDrawer: React.FC<BrokerIOSNavigationDrawerProps>
                       <Plane className="w-4 h-4 text-purple-600" />
                       <div>
                         <span className="text-xs font-medium">Published Empty Legs</span>
-                        <p className="text-[11px] text-slate-500">ICC-approved opportunities to share with clients</p>
+                        <p className="text-[11px] text-slate-500">System-published opportunities; operator reconfirmation required</p>
                       </div>
                     </div>
                     <ChevronRight className="w-4 h-4 text-slate-400" />
