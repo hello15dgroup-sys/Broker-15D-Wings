@@ -2,6 +2,7 @@ import { ChatDO } from './ChatDO';
 import { createClient } from '@supabase/supabase-js';
 import { handleCommsAPI } from './CommsAPI';
 import { handleBrokerMissionLink } from './BrokerMissionLinkAPI';
+import { handleBrokerWeather } from './BrokerWeatherAPI';
 import { handleBrokerUrgentBookingProxy } from './BrokerBookingAPI';
 import { handleBrokerAircraftAPI } from './BrokerAircraftAPI';
 import { handleBrokerEvidenceUpload, handleBrokerIccEvidence, type DocumentIntelligenceBinding, type PrivateEvidenceBucket } from './BrokerComplianceAPI';
