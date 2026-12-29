@@ -60,3 +60,7 @@ deleted_classes = [
   "MissionClockDO",
   "PricingEngineDO"
 ]
+
+[[services]]
+binding = "WEATHER_INTELLIGENCE"
+service = "15d-weather-intelligence"
