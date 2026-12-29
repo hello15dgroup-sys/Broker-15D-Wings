@@ -732,8 +732,12 @@ export default function BrokerPortal() {
   const [showUserProfileModal, setShowUserProfileModal] = useState(false);
 
   useEffect(() => {
+    let syncGeneration = 0;
     async function syncBrokerSession(session: any) {
+      const generation = ++syncGeneration;
+      const isCurrentSync = () => generation === syncGeneration;
       if (!session) {
+        if (!isCurrentSync()) return;
         setSessionVerified(false);
         return;
       }
@@ -741,7 +745,17 @@ export default function BrokerPortal() {
       const authId = session.user.id;
       const email = session.user.email || "";
 
+      // Enforce administrative password-change flags before any broker workspace data is loaded.
+      if (session.user.user_metadata?.force_password_change === true || session.user.user_metadata?.password_change_required === true) {
+        if (!isCurrentSync()) return;
+        setSessionVerified(false);
+        setAuthStep("RESET_PASSWORD");
+        setAuthError("Your administrator requires a password change before you can access the broker workspace.");
+        return;
+      }
+
       if (!session.user.email_confirmed_at) {
+        if (!isCurrentSync()) return;
         setSessionVerified(false);
         await supabase.auth.signOut();
         setAuthError("Verify your email address before accessing the 15D Broker portal.");
@@ -760,6 +774,7 @@ export default function BrokerPortal() {
       if (membershipError) throw membershipError;
 
       if (memberships && memberships.length > 1) {
+        if (!isCurrentSync()) return;
         setSessionVerified(false);
         await supabase.auth.signOut();
         setAuthError("This login is linked to more than one broker organisation. Contact 15D Operations to resolve the account assignment.");
@@ -781,7 +796,8 @@ export default function BrokerPortal() {
           });
           const activationPayload = await activationResponse.json().catch(() => ({}));
           if (!activationResponse.ok || !activationPayload?.success) {
-            setSessionVerified(false);
+            if (!isCurrentSync()) return;
+        setSessionVerified(false);
             await supabase.auth.signOut();
             setAuthError("Your organisation invitation has not been verified or activated. Use the invitation email, then sign in again.");
             return;
@@ -792,7 +808,8 @@ export default function BrokerPortal() {
             .eq("auth_user_id", authId)
             .limit(2);
           if (refreshError || refreshedMemberships?.length !== 1) {
-            setSessionVerified(false);
+            if (!isCurrentSync()) return;
+        setSessionVerified(false);
             await supabase.auth.signOut();
             setAuthError("The organisation membership could not be confirmed. Contact 15D Operations.");
             return;
@@ -801,14 +818,16 @@ export default function BrokerPortal() {
         }
 
         if (teamMembership.member_status !== "ACTIVE" || !teamMembership.is_active) {
-          setSessionVerified(false);
+          if (!isCurrentSync()) return;
+        setSessionVerified(false);
           await supabase.auth.signOut();
           setAuthError("Your broker organisation access is inactive. Contact your organisation administrator.");
           return;
         }
 
         if (!teamMembership.password_set_at) {
-          setSessionVerified(false);
+          if (!isCurrentSync()) return;
+        setSessionVerified(false);
           setAuthStep("SET_TEAM_PASSWORD");
           setAuthError("Your invitation is verified. Create your own private password before entering the organisation workspace.");
           return;
@@ -820,7 +839,8 @@ export default function BrokerPortal() {
           .eq("id", teamMembership.broker_id)
           .maybeSingle();
         if (parentError || !parentBroker || parentBroker.platform_access_status !== "ACTIVE") {
-          setSessionVerified(false);
+          if (!isCurrentSync()) return;
+        setSessionVerified(false);
           await supabase.auth.signOut();
           setAuthError("The broker organisation is unavailable or suspended by 15D.");
           return;
@@ -865,6 +885,7 @@ export default function BrokerPortal() {
       }
 
       if (broker && broker.platform_access_status !== "ACTIVE") {
+        if (!isCurrentSync()) return;
         setSessionVerified(false);
         await supabase.auth.signOut();
         setAuthError("This broker account is suspended by 15D Operations.");
@@ -872,6 +893,7 @@ export default function BrokerPortal() {
       }
 
       if (broker) {
+        if (!isCurrentSync()) return;
         setSessionVerified(true);
         setBrokerDbRecord({
           id: broker.id,
@@ -917,6 +939,7 @@ export default function BrokerPortal() {
           setShowUserProfileModal(true);
         }
       } else {
+        if (!isCurrentSync()) return;
         setSessionVerified(false);
         await supabase.auth.signOut();
         setAuthError("This authenticated user is not linked to an active 15D broker account or organisation team.");
@@ -932,9 +955,10 @@ export default function BrokerPortal() {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, session) => {
       if (passwordRecoveryActive && event !== "SIGNED_OUT") return;
-      if (event === "SIGNED_OUT") passwordRecoveryActive = false;
+      if (event === "SIGNED_OUT") { passwordRecoveryActive = false; syncGeneration += 1; }
       if (event === "PASSWORD_RECOVERY") {
         passwordRecoveryActive = true;
+        if (!isCurrentSync()) return;
         setSessionVerified(false);
         setAuthStep("RESET_PASSWORD");
         setAuthError("");
@@ -943,6 +967,7 @@ export default function BrokerPortal() {
       if (session) {
         syncBrokerSession(session);
       } else {
+        if (!isCurrentSync()) return;
         setSessionVerified(false);
       }
     });
@@ -1669,7 +1694,7 @@ export default function BrokerPortal() {
     }
     setIsAuthenticating(true);
     try {
-      const { error } = await supabase.auth.updateUser({ password: recoveryPassword });
+      const { error } = await supabase.auth.updateUser({ password: recoveryPassword, data: { force_password_change: false, password_change_required: false } });
       if (error) throw error;
       setRecoveryPassword("");
       setRecoveryPasswordConfirm("");
