@@ -3418,7 +3418,7 @@ export default function BrokerPortal() {
                     onClick={() => {
                       if (!hasVerifiedOperator) {
                         showToast(
-                          "Access Restricted: Operator verification required from backend to view Fleet & Empty Legs.",
+                          "Access Restricted: Operator verification required from backend to view Live Fleet Radar.",
                           "warning",
                         );
                       }
@@ -3431,7 +3431,7 @@ export default function BrokerPortal() {
                     }`}
                   >
                     <Radar className="w-3.5 h-3.5" />
-                    <span>Fleet & Empty Legs</span>
+                    <span>Live Fleet Radar</span>
                     {!hasVerifiedOperator && (
                       <span className="ml-1 px-1.5 py-0.5 rounded text-[10px] bg-amber-100 text-amber-900 border border-amber-200">
                         Locked
@@ -3652,7 +3652,7 @@ export default function BrokerPortal() {
                           <ShieldAlert className="w-3.5 h-3.5 text-amber-700" /> Carrier AOC Verification Required
                         </span>
                         <h3 className="text-xl font-semibold text-slate-900">
-                          Fleet & Empty Legs Access Locked
+                          Live Fleet Radar Access Locked
                         </h3>
                         <p className="text-xs md:text-sm text-slate-600 leading-relaxed max-w-lg mx-auto">
                           To protect principal privacy, aircraft fleet telemetry, and wholesale empty leg availability, 15D Wings requires an active verified airline operator partner before unlocking live radar access.
@@ -3747,7 +3747,7 @@ export default function BrokerPortal() {
           onSelectTab={(tab) => {
             if ((tab === "proposal_builder" || tab === "operational_radar") && !hasVerifiedOperator) {
               showToast(
-                `Access Restricted: Operator verification required from backend to view ${tab === "operational_radar" ? "Live Fleet & Empty Legs" : "Proposal Designer"}.`,
+                `Access Restricted: Operator verification required from backend to view ${tab === "operational_radar" ? "Live Live Fleet Radar" : "Proposal Designer"}.`,
                 "warning",
               );
               setShowAOCModal(true);
