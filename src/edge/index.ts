@@ -28,6 +28,8 @@ export interface Env {
   DOCUMENT_INTELLIGENCE?: DocumentIntelligenceBinding;
   BROKER_COMPLIANCE_SHARED_SECRET?: string;
   URGENT_BOOKING_API_URL?: string;
+  BROKER_PORTAL_ORIGINS?: string;
+  WEATHER_INTELLIGENCE?: { fetch: (request: Request) => Promise<Response> };
 }
 
 
@@ -554,6 +556,10 @@ export default {
 
     if (url.pathname.startsWith("/api/icc/compliance/brokers/")) {
       return handleBrokerIccEvidence(request, env);
+    }
+
+    if (url.pathname === "/api/v1/weather" && request.method === "GET") {
+      return handleBrokerWeather(request, env);
     }
 
     if (url.pathname.startsWith("/api/broker/booking/urgent/")) {
