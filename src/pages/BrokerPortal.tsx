@@ -960,7 +960,7 @@ export default function BrokerPortal() {
       if (event === "SIGNED_OUT") { passwordRecoveryActive = false; syncGeneration += 1; }
       if (event === "PASSWORD_RECOVERY") {
         passwordRecoveryActive = true;
-        if (!isCurrentSync()) return;
+        syncGeneration += 1;
         setSessionVerified(false);
         setAuthStep("RESET_PASSWORD");
         setAuthError("");
@@ -969,7 +969,7 @@ export default function BrokerPortal() {
       if (session) {
         syncBrokerSession(session);
       } else {
-        if (!isCurrentSync()) return;
+        syncGeneration += 1;
         setSessionVerified(false);
       }
     });
