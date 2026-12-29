@@ -49,7 +49,7 @@ function AirportWeatherCard({ airport, date, label, icon: Icon }: { airport: Air
 }
 export default function BrokerWeatherIntelligence({ origin, destination, departure }: { origin: Airport | null; destination: Airport | null; departure: string }) {
   if (!origin || !destination) return <div className="rounded-2xl border border-dashed border-violet-200 bg-violet-50/50 p-3 text-xs text-slate-600"><CloudSun className="mr-2 inline h-4 w-4 text-violet-600"/>Select departure and arrival airports to load central weather intelligence.</div>;
-  const date = departure ? new Date(departure).toISOString().slice(0, 10) : "";
+  const date = departure ? departure.slice(0, 10) : "";
   return <section className="space-y-3 rounded-2xl border border-violet-100 bg-violet-50/40 p-3">
     <div><h3 className="text-xs font-bold tracking-wider text-slate-900">WEATHER INTELLIGENCE</h3><p className="mt-1 text-[10px] text-slate-500">Central 15D weather service · Celsius · current conditions and mission-date forecast</p></div>
     <div className="grid gap-3 sm:grid-cols-2"><AirportWeatherCard airport={origin} date={date} label="DEPARTURE" icon={PlaneTakeoff}/><AirportWeatherCard airport={destination} date={date} label="ARRIVAL" icon={PlaneLanding}/></div>
