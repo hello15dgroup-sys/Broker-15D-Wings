@@ -736,6 +736,8 @@ export default function BrokerPortal() {
     async function syncBrokerSession(session: any) {
       const generation = ++syncGeneration;
       const isCurrentSync = () => generation === syncGeneration;
+      // Close the workspace immediately while identity, membership and password gates resolve.
+      setSessionVerified(false);
       if (!session) {
         if (!isCurrentSync()) return;
         setSessionVerified(false);
