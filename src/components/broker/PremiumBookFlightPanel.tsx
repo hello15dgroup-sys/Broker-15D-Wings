@@ -3,6 +3,7 @@ import { AlertCircle, CheckCircle2, Clock3, Plane, RefreshCw, ShieldCheck, X } f
 import { brokerBookingApi, createMissionId, createSessionId, linkMissionToBroker, makeStandardManifest, toOffsetIso } from "../../lib/brokerBookingApi";
 import type { ManifestInput } from "../../lib/bookingApi";
 import { AircraftDiscoveryPanel } from "./AircraftDiscoveryPanel";
+import BrokerWeatherIntelligence from "./BrokerWeatherIntelligence";
 
 interface PremiumBookFlightPanelProps {
   onClose: () => void;
@@ -276,6 +277,7 @@ export const PremiumBookFlightPanel: React.FC<PremiumBookFlightPanelProps> = ({ 
               </section>
 
               <AircraftDiscoveryPanel category={aircraftCategory} onCategoryChange={value => { setAircraftCategory(value); resetResults(); }} from={from} to={to} onFromChange={value => { setFrom(value); resetResults(); }} onToChange={value => { setTo(value); resetResults(); }} onAirportChange={(origin, destination) => { setSelectedOrigin(origin); setSelectedDestination(destination); resetResults(); }} onAircraftChange={aircraft => { setSelectedAircraft(aircraft); resetResults(); }} onUsageChange={setQuoteUsage} usageRefreshKey={usageRefreshKey} />
+              <BrokerWeatherIntelligence origin={selectedOrigin} destination={selectedDestination} departure={departure} />
 
               <section className="space-y-3">
                 <h3 className="text-sm font-bold text-slate-950">3. How many people and what type of aircraft?</h3>
