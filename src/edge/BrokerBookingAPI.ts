@@ -32,7 +32,7 @@ export async function handleBrokerUrgentBookingProxy(request: Request, env: Env)
   const allowedOrigins = (env.BROKER_PORTAL_ORIGINS || "").split(",").map(value => value.trim()).filter(Boolean);
   if (!origin || !allowedOrigins.includes(origin)) return send(403, { ok: false, error: "BROKER_PORTAL_ORIGIN_DENIED" }, "");
   if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
-    return send(503, { ok: false, error: "BROKER_MISSION_BRIDGE_NOT_CONFIGURED", message: "The broker booking connection is missing its server configuration." }, origin);
+    return send(503, { ok: false, error: "BROKER_MISSION_BRIDGE_NOT_CONFIGURED", missing_configuration: [ ...(!env.SUPABASE_URL ? ["SUPABASE_URL"] : []), ...(!env.SUPABASE_SERVICE_ROLE_KEY ? ["SUPABASE_SERVICE_ROLE_KEY"] : []) ], message: "The deployed broker-15d-wings Worker is missing required Supabase server configuration. Check secrets on this Worker, not only the frontend project." }, origin);
   }
 
   const bearer = (request.headers.get("Authorization") || "").match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
